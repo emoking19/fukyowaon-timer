@@ -1,0 +1,1166 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>雨の街</title>
+<meta name="theme-color" content="#0f1724">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="雨の街">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@200;300;400&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/tone@14.7.77/build/Tone.js"></script>
+<style>
+/* ── 色はここだけで決める（写真から取った色に差し替える場所。JSの COL も同じ値にする） ── */
+:root{
+  --navy:#0f1724;
+  --orange:#bf7a3f;
+  --gray:#c5c8cc;
+  --faint:rgba(197,200,204,.28);
+  --pad-x:clamp(24px,6vw,96px);
+  --pad-y:clamp(28px,7vh,88px);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:var(--navy);color:var(--gray);
+  font-family:"Noto Sans JP",sans-serif;font-weight:300;overflow:hidden;
+  -webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;letter-spacing:inherit}
+
+/* 街：低解像度canvasをドットのまま拡大 */
+canvas#city{position:fixed;left:0;top:0;display:block;
+  image-rendering:pixelated;image-rendering:crisp-edges}
+
+/* フィルムグレイン（うっすら） */
+.grain{position:fixed;inset:-120px;pointer-events:none;opacity:.055;z-index:50;
+  image-rendering:pixelated;animation:grain .6s steps(1) infinite}
+@keyframes grain{
+  0%{transform:translate(0,0)} 17%{transform:translate(-38px,22px)} 33%{transform:translate(27px,-41px)}
+  50%{transform:translate(-14px,-19px)} 67%{transform:translate(41px,33px)} 83%{transform:translate(-29px,8px)}
+}
+
+/* ── 主役：タイマー（左上・左寄せ） ── */
+.main{position:fixed;left:var(--pad-x);top:var(--pad-y);max-width:min(560px,80vw)}
+.phase-line{font-size:12px;letter-spacing:.42em}
+.phase{opacity:.55}
+.phase.focus{color:var(--orange);opacity:.9}
+.round{margin-left:1.8em;letter-spacing:.18em;opacity:.45;font-variant-numeric:tabular-nums}
+.done{margin-top:22px;display:none;align-items:baseline;gap:26px;flex-wrap:wrap}
+.done.show{display:flex}
+.done p{font-size:15px;letter-spacing:.1em;opacity:.9}
+.btn-link{font-size:12px;letter-spacing:.25em;color:var(--orange);padding:4px 0;border-bottom:2px dotted var(--orange)}
+.btn-link:hover{border-bottom-style:solid}
+.time{font-size:clamp(84px,min(18vw,28vh),264px);font-weight:200;line-height:.95;
+  letter-spacing:-.015em;font-variant-numeric:tabular-nums;margin:10px 0 0 -.055em}
+.controls{margin-top:26px;display:flex;gap:30px;align-items:center;min-height:42px}
+/* 線は必要な所だけ：主ボタンだけ太い枠 */
+.btn-main{border:2px solid var(--orange);color:var(--orange);padding:8px 30px 9px;
+  font-size:13px;letter-spacing:.38em;border-radius:0;transition:background .2s,color .2s}
+.btn-main:hover{background:var(--orange);color:var(--navy)}
+.btn-sub{font-size:12px;letter-spacing:.28em;opacity:.4;padding:6px 0;
+  border-bottom:1px dotted transparent;transition:opacity .2s}
+.btn-sub:hover{opacity:.85;border-bottom-color:var(--gray)}
+
+.song{margin-top:44px;font-size:11px;letter-spacing:.14em;line-height:2.1}
+.song .label{opacity:.38;letter-spacing:.3em}
+.layers span{opacity:.2;transition:opacity 2s}
+.layers span.on{opacity:.75}
+.layers i{font-style:normal;opacity:.18;margin:0 .5em}
+.note{opacity:.45}
+.note.warn{color:var(--orange);opacity:.8}
+.taunt{margin-top:18px;font-size:15px;letter-spacing:.08em;min-height:1.6em;
+  opacity:0;transition:opacity 1.2s}
+.taunt.show{opacity:.85}
+
+/* ── 脇役：右上のリンク ── */
+.corner{position:fixed;top:var(--pad-y);right:clamp(24px,4vw,64px);display:flex;gap:30px;
+  font-size:11px;letter-spacing:.3em;z-index:10}
+.corner button{opacity:.38;padding-bottom:4px;border-bottom:1px dotted transparent}
+.corner button:hover{opacity:.8}
+.corner button.active{opacity:.85;border-bottom-color:var(--gray)}
+
+/* ── 脇役：右下の統計 ── */
+.stats{position:fixed;right:clamp(24px,4vw,64px);bottom:clamp(20px,3.2vh,40px);
+  display:grid;grid-template-columns:auto auto;column-gap:22px;row-gap:5px;
+  font-size:11px;letter-spacing:.14em;opacity:.5}
+.stats dd{text-align:right;font-variant-numeric:tabular-nums}
+
+/* ── パネル：外枠なし。左に太い線1本だけ ── */
+.panel{position:fixed;top:calc(var(--pad-y) + 34px);right:clamp(24px,4vw,64px);z-index:10;
+  width:min(300px,calc(100vw - 48px));background:var(--navy);border-left:3px solid var(--faint);
+  padding:20px 22px 18px 24px;font-size:12px;letter-spacing:.1em;display:none}
+.panel.open{display:block}
+.panel h2{font-size:11px;font-weight:300;letter-spacing:.35em;opacity:.45;margin-bottom:10px}
+.row{display:flex;justify-content:space-between;align-items:center;padding:9px 0;gap:12px}
+.row label{opacity:.75}
+.row .unit{opacity:.4;margin-left:6px}
+input[type=number]{width:46px;background:none;border:0;border-bottom:1px dashed var(--faint);
+  color:var(--gray);font:inherit;padding:2px 2px;text-align:right;border-radius:0;-moz-appearance:textfield}
+input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.toggle{border:1px dashed var(--faint);padding:3px 12px;font-size:11px;letter-spacing:.2em;opacity:.6;flex-shrink:0}
+.toggle.on{border:2px solid var(--orange);padding:2px 11px;color:var(--orange);opacity:1}
+.vol{display:flex;align-items:center;gap:10px}
+.vol output{width:3em;text-align:right;opacity:.5;font-variant-numeric:tabular-nums}
+input[type=range]{-webkit-appearance:none;appearance:none;width:110px;height:3px;background:var(--faint);outline:0}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:8px;height:14px;background:var(--gray);border-radius:0;cursor:pointer}
+input[type=range]::-moz-range-thumb{width:8px;height:14px;background:var(--gray);border:0;border-radius:0}
+.small{font-size:10px;opacity:.38;line-height:1.9;margin-top:10px;letter-spacing:.06em}
+.sub-label{display:block;font-size:10px;opacity:.4;margin-top:2px;letter-spacing:.04em}
+#recImg{display:block;width:100%;margin:4px 0 16px}
+.panel .btn-main{width:100%;padding:8px 0 9px;font-size:12px;letter-spacing:.25em}
+
+button{touch-action:manipulation}
+.row{flex-wrap:wrap}
+
+/* 設定の「そのほか」は折りたたむ */
+.more summary{list-style:none;cursor:pointer;display:flex;align-items:center;min-height:40px;
+  font-size:11px;letter-spacing:.3em;opacity:.5;margin-top:6px}
+.more summary::-webkit-details-marker{display:none}
+.more summary::after{content:'＋';margin-left:.8em;letter-spacing:0}
+.more[open] summary::after{content:'－'}
+.more summary:hover{opacity:.85}
+
+/* 初めてスマホで開いたときの案内 */
+.notice{position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:30;
+  background:var(--navy);border-left:3px solid var(--orange);padding:14px 16px 8px;
+  font-size:13px;line-height:1.85;letter-spacing:.04em;display:none}
+.notice.show{display:block}
+.notice .btn-sub{opacity:.75;margin-top:4px}
+
+/* スマホ幅（390px前後） */
+@media (max-width:640px){
+  :root{--pad-x:20px;--pad-y:14px}
+  .main{left:calc(var(--pad-x) + env(safe-area-inset-left));right:var(--pad-x);max-width:none;
+    top:calc(var(--pad-y) + env(safe-area-inset-top) + 58px)}
+  .time{font-size:min(27vw,22vh);margin-top:6px}
+  .controls{margin-top:18px;gap:22px}
+  .song{margin-top:26px;font-size:11px;line-height:1.9}
+  .taunt{font-size:14px}
+  .corner{top:calc(var(--pad-y) + env(safe-area-inset-top));right:calc(10px + env(safe-area-inset-right));gap:4px}
+  .panel{left:12px;right:12px;width:auto;top:calc(var(--pad-y) + env(safe-area-inset-top) + 52px);
+    max-height:calc(100dvh - var(--pad-y) - env(safe-area-inset-top) - 68px);overflow-y:auto;
+    -webkit-overflow-scrolling:touch}
+  .stats{right:20px;bottom:calc(12px + env(safe-area-inset-bottom));column-gap:14px}
+}
+/* 指で操作する端末：ボタンの高さ44px以上 */
+@media (pointer:coarse), (max-width:640px){
+  .btn-main,.btn-sub,.btn-link,.corner button,.toggle,.more summary{min-height:44px;
+    display:inline-flex;align-items:center;justify-content:center}
+  .btn-main{padding:0 30px}
+  .btn-sub{padding:0 6px}
+  .btn-link{padding:0 2px}
+  .corner button{padding:0 10px;border-bottom-width:0}
+  .corner button.active{text-decoration:underline dotted;text-underline-offset:6px}
+  .toggle{min-width:58px}
+  .toggle.on{padding:0 11px}
+  input[type=number]{min-height:44px;font-size:16px;width:56px}
+  /* 音量つまみ：指で触れる範囲は高さ44px、見た目の線は3pxのまま */
+  input[type=range]{width:120px;height:44px;background:transparent}
+  input[type=range]::-webkit-slider-runnable-track{height:3px;background:var(--faint)}
+  input[type=range]::-webkit-slider-thumb{width:16px;height:30px;margin-top:-13.5px}
+  input[type=range]::-moz-range-track{height:3px;background:var(--faint)}
+  input[type=range]::-moz-range-thumb{width:16px;height:30px}
+  .panel .btn-main{min-height:48px}
+}
+</style>
+</head>
+<body>
+<canvas id="city"></canvas>
+<div class="grain" id="grain"></div>
+
+<section class="main">
+  <div class="phase-line"><span class="phase" id="phase">待機</span><span class="round" id="round"></span></div>
+  <div class="time" id="time">25:00</div>
+  <div class="controls" id="controls"></div>
+  <div class="song">
+    <div class="label" id="songName">今日の曲</div>
+    <div class="layers" id="layers"></div>
+    <div class="note" id="note"></div>
+  </div>
+  <div class="taunt" id="taunt"></div>
+  <div class="done" id="done"><p id="doneText"></p><button class="btn-link" id="doneX">X に投稿する</button></div>
+</section>
+
+<nav class="corner">
+  <button id="openRec">今日の記録</button>
+  <button id="openSet">設定</button>
+</nav>
+
+<div class="panel" id="setPanel">
+  <h2>設定</h2>
+  <div class="row"><label for="inVol">全体の音量</label><span class="vol"><input type="range" id="inVol" min="0" max="1" step="0.01"><output id="volVal"></output></span></div>
+  <div class="row"><label>音楽</label><button class="toggle" id="tgMusic"></button></div>
+  <div class="row"><label for="inFocus">集中</label><span><input type="number" id="inFocus" min="1" max="120"><span class="unit">分</span></span></div>
+  <div class="row"><label for="inBreak">休憩</label><span><input type="number" id="inBreak" min="1" max="60"><span class="unit">分</span></span></div>
+  <div class="row"><label for="inRounds">くり返す回数</label><span><input type="number" id="inRounds" min="1" max="8"><span class="unit">回</span></span></div>
+  <div class="row"><label>長い休憩<span class="sub-label">4回ごとの休憩を15分にする</span></label><button class="toggle" id="tgLong"></button></div>
+  <details class="more"><summary>そのほか</summary>
+  <div class="row"><label>1分モード（テスト用）</label><button class="toggle" id="tgTest"></button></div>
+  <div class="row"><label>厳しいモード<span class="sub-label">別タブに移動したら、やめた扱いにする</span></label><button class="toggle" id="tgStrict"></button></div>
+  </details>
+  <p class="small">時間の変更は次の集中から、くり返す回数の変更は次に開始したときから反映されます。1分モードは集中・休憩・長い休憩とも1分です。</p>
+</div>
+
+<div class="panel" id="recPanel">
+  <h2>今日の記録</h2>
+  <img id="recImg" alt="今日の記録画像">
+  <button class="btn-main" id="postX">画像を保存して X を開く</button>
+  <p class="small">Xの投稿画面に画像は自動で添付できないため、保存された画像を投稿画面で添付してください。投稿はご自身の操作で行われます。</p>
+</div>
+
+<dl class="stats" id="stats"></dl>
+
+<div class="notice" id="notice">
+  <p>使っているあいだは画面をつけたままにしてください。iPhoneはマナーモードだと音が鳴らないことがあります。</p>
+  <button class="btn-sub" id="noticeOk">わかった</button>
+</div>
+
+<script>
+(() => {
+'use strict';
+const $ = s => document.querySelector(s);
+
+/* ============ 色（CSSの :root と同じ値。写真の色に差し替える場所） ============ */
+const COL = {
+  bg:'#0f1724',       // 空（濃い紺）
+  far:'#0b121d',      // 遠くのビル（紺の濃淡）
+  near:'#080d16',     // 手前のビル
+  frame:'#05080e',    // 部屋の窓枠
+  orange:'#bf7a3f',
+  gray:'197,200,204'
+};
+// 窓の灯り：同じオレンジでも少しずつ違う色（黄色寄り・赤寄りなど）
+const WIN_COLORS = ['#bf7a3f', '#bf7a3f', '#c8914b', '#b4633b', '#c58548', '#a95e3d'];
+
+/* ============ 定数 ============ */
+const STORE = 'amemachi-v1';
+const LAYERS = ['雨', '焚き火と虫', 'ドラム', 'ベース', 'エレピ', 'メロディ'];
+const TAUNTS = [
+  '雨の音だけ、律儀に続いてる。',
+  '街のどこかで、灯りがひとつ消えた。',
+  '曲が少し、ずれた。',
+  'あと何分だったか、覚えてる？',
+  '休憩には、まだ早い。',
+  '今のは、なかったことにはならない。'
+];
+
+/* ============ 保存データ ============ */
+function todayStr(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+}
+function defaults() {
+  return {
+    settings: { v:2, focus:25, brk:5, test:false, music:true, vol:0.3, strict:false, rounds:4, longBreak:false },
+    song: { date: todayStr(), layers: 0, dis: false },
+    log: [] // {d:'YYYY-MM-DD', sec, done}
+  };
+}
+function load() {
+  const d = defaults();
+  try {
+    const s = JSON.parse(localStorage.getItem(STORE));
+    if (s) {
+      const old = s.settings || {};
+      d.settings = Object.assign(d.settings, old);
+      if (old.v !== 2) { // 前のバージョンの保存データ：音量を小さめに直す
+        d.settings.vol = Math.min(d.settings.vol, 0.3);
+        d.settings.strict = false;
+        d.settings.v = 2;
+      }
+      d.song = Object.assign(d.song, s.song);
+      d.log = Array.isArray(s.log) ? s.log : [];
+    }
+  } catch (e) {}
+  const cut = new Date(); cut.setDate(cut.getDate() - 14);
+  const cutStr = todayStr(cut);
+  d.log = d.log.filter(e => e.d >= cutStr);
+  return d;
+}
+const state = load();
+const save = () => localStorage.setItem(STORE, JSON.stringify(state));
+
+/* ============ 今日の曲（日付から決まる） ============
+   日付の文字列 → 数値（ハッシュ） → 乱数の種。同じ日付なら必ず同じ曲になる。
+   どの組み合わせでもきれいに鳴るよう、進行・キー・ドラムは用意した型から選ぶだけにしている。 */
+const NOTE_NAMES = ['C','D♭','D','E♭','E','F','G♭','G','A♭','A','B♭','B'];
+const KEYS = [0, 2, 3, 5, 9]; // C / D / E♭ / F / A
+// 和音の型：iv = エレピの鳴らし方（根音からの半音数）、pcs = 和音に含まれる音
+const Q = {
+  maj9:  { iv:[4,7,11,14],   pcs:[0,4,7,11,2] },
+  m9:    { iv:[3,7,10,14],   pcs:[0,3,7,10,2] },
+  m7:    { iv:[3,7,10,12],   pcs:[0,3,7,10] },
+  dom9:  { iv:[4,7,10,14],   pcs:[0,4,7,10,2] },
+  dom13: { iv:[10,14,16,21], pcs:[0,4,7,10,2,9] },
+  sus9:  { iv:[10,14,17,19], pcs:[0,5,7,10,2] }
+};
+// lo-fiに合うコード進行（4小節）。数字はキーの主音からの半音数
+const PROGS = [
+  { minor:false, ch:[[2,'m9'], [7,'dom13'], [0,'maj9'], [9,'m9']] },   // ii - V - I - vi
+  { minor:false, ch:[[5,'maj9'], [4,'m7'], [2,'m9'], [0,'maj9']] },    // IV - iii - ii - I
+  { minor:false, ch:[[0,'maj9'], [9,'m9'], [5,'maj9'], [7,'sus9']] },  // I - vi - IV - Vsus
+  { minor:true,  ch:[[0,'m9'], [5,'m9'], [10,'dom9'], [3,'maj9']] },   // i - iv - VII - III
+  { minor:true,  ch:[[0,'m9'], [8,'maj9'], [5,'m9'], [7,'m7']] }       // i - VI - iv - v
+];
+// ドラム（16分×16）。数字は強さ、0は鳴らさない
+const DRUMS = [
+  { K:[1,0,0,0, 0,0,0,1, 0,0,1,0, 0,0,0,0], S:[0,0,0,0, 1,0,0,0, 0,0,0,0, 1,0,0,0],
+    H:[.7,0,.35,0, .6,0,.35,.2, .7,0,.35,0, .6,0,.4,.25] },
+  { K:[1,0,0,0, 0,0,0,0, 1,0,1,0, 0,0,0,0], S:[0,0,0,0, 1,0,0,0, 0,0,0,0, 1,0,0,.25],
+    H:[.6,0,.4,0, .6,0,.4,0, .6,0,.4,0, .6,0,.4,.3] },
+  { K:[1,0,0,0, 0,0,1,0, 0,1,0,0, 0,0,0,0], S:[0,0,0,0, 1,0,0,0, 0,0,0,.2, 1,0,0,0],
+    H:[.55,0,0,.3, .55,0,0,.3, .55,0,0,.3, .55,0,.3,0] }
+];
+// メロディのリズムの型（1小節＝8分音符8つ。[開始位置, 長さ]）
+const RHY = [
+  [[2,1],[3,1],[4,2],[7,1]],
+  [[0,3],[3,1],[4,4]],
+  [[1,1],[2,1],[3,1],[4,3]],
+  [[0,2],[2,2],[4,2],[6,2]],
+  [[0,1],[1,1],[2,2],[5,3]],
+  [[2,2],[4,4]],
+  [[0,6]],
+  [[3,1],[4,1],[5,3]]
+];
+const RHY_END = [[0,2],[2,6]];
+
+function hashStr(s) {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+const mod12 = n => ((n % 12) + 12) % 12;
+const placeIn = (pc, lo) => lo + mod12(pc - lo); // 音名pcを lo〜lo+11 の高さに置く
+
+// メロディのルール：
+//  ・その日のキーのペンタトニックの音だけを使う
+//  ・前の音から動くのは音階で2つまで（飛びすぎない）
+//  ・小節の最後の音／拍の頭の音／長い音は、その小節の和音に含まれる音にそろえる
+//  ・後半4小節は前半のリズムをくり返し、最後は長い音で終わる
+function genMelody(rnd, bars, pent) {
+  const scale = [];
+  for (let m = 62; m <= 81; m++) if (pent.includes(m % 12)) scale.push(m);
+  let idx = 0, best = 1e9;
+  scale.forEach((m, i) => { if (Math.abs(m - 69) < best) { best = Math.abs(m - 69); idx = i; } });
+  let prev = scale[idx];
+  const rh = [0, 1, 2, 3].map(() => RHY[Math.floor(rnd() * RHY.length)]);
+  const plan = [rh[0], rh[1], rh[2], rh[3], rh[0], rh[1], rh[2], RHY_END];
+  const ev = [];
+  plan.forEach((pat, bar) => {
+    const tones = bars[bar % 4].pcs;
+    pat.forEach(([slot, dur], j) => {
+      const steps = prev > 75 ? [-2, -1, -1, 0, 1] : prev < 65 ? [-1, 0, 1, 1, 2] : [-2, -1, -1, 0, 1, 1, 2];
+      let n = idx + steps[Math.floor(rnd() * steps.length)];
+      n = Math.max(0, Math.min(scale.length - 1, n));
+      if (j === pat.length - 1 || slot % 4 === 0 || dur >= 2) {
+        let pick = -1, bd = 1e9;
+        for (let k = Math.max(0, n - 2); k <= Math.min(scale.length - 1, n + 2); k++) {
+          if (!tones.has(scale[k] % 12)) continue;
+          const d = Math.abs(scale[k] - prev) + Math.abs(k - n) * 0.5;
+          if (d < bd) { bd = d; pick = k; }
+        }
+        if (pick >= 0) n = pick;
+      }
+      idx = n; prev = scale[n];
+      ev.push({ bar, slot, dur, midi: scale[n] });
+    });
+  });
+  return ev;
+}
+
+function genSong(dateStr) {
+  const rnd = mulberry32(hashStr('amemachi:' + dateStr));
+  const prog = PROGS[Math.floor(rnd() * PROGS.length)];
+  const tonic = KEYS[Math.floor(rnd() * KEYS.length)];
+  const bpm = 70 + Math.floor(rnd() * 16); // 70〜85
+  const drum = Math.floor(rnd() * DRUMS.length);
+  const swing = 0.15 + rnd() * 0.15;
+  const amb = { rainDb: -15 + rnd() * 5, dropP: 0.2 + rnd() * 0.2, crackP: 0.2 + rnd() * 0.3 };
+  const bars = prog.ch.map(([deg, q]) => {
+    const pc = mod12(tonic + deg), def = Q[q];
+    const low = placeIn(pc + def.iv[0], 52);     // エレピのいちばん下の音を E3〜E♭4 に
+    const root = low - def.iv[0];
+    const bass = placeIn(pc, 33);                // ベースは A1〜G♯2
+    const dis = placeIn(pc + 1, 55);             // 罰：根音の半音上と、その増4度上
+    return { chord: def.iv.map(i => root + i), bass: [bass, bass + 7],
+      pcs: new Set(def.pcs.map(x => mod12(pc + x))), dis: [dis, dis + 5] };
+  });
+  const pent = (prog.minor ? [0, 3, 5, 7, 10] : [0, 2, 4, 7, 9]).map(x => mod12(tonic + x));
+  const melody = genMelody(rnd, bars, pent);
+  const keyName = NOTE_NAMES[tonic] + (prog.minor ? 'm' : '');
+  const bug = [96 + mod12(tonic + 7), 96 + mod12(tonic + (prog.minor ? 3 : 4))]; // 虫の声もキーの音で
+  const [, mm, dd] = dateStr.split('-').map(Number);
+  return { dateStr, tonic, bpm, swing, drum, amb, bars, melody, keyName, bug,
+    title: `${mm}月${dd}日の曲 ── ${keyName} / ${bpm}` };
+}
+
+let song = genSong(todayStr());
+
+/* ============ 音楽（Tone.js） ============
+   ・latencyHint "playback"：音のバッファを大きくとり、裏タブで処理が遅れても途切れにくくする
+   ・音を鳴らすタイミングはすべて Transport（音声側の時計）で予約する */
+if (window.Tone) {
+  try { Tone.setContext(new Tone.Context({ latencyHint:'playback', lookAhead:0.25 })); } catch (e) {}
+}
+const audio = (() => {
+  let started = false, ready = false;
+  const pending = new Set(); // 音の準備ができる前に入ったパート
+  let master, limiter, chime, disGain;
+  const I = {};                               // 楽器
+  const gains = [];
+  const srcs = [[], [], [], [], [], []];      // 曲が変わっても作り直さない音源（雨・焚き火など）
+  let dyn = [[], [], [], [], [], []];         // 曲ごとに作り直すフレーズ
+  let disDyn = [];
+  const TARGET = [0.32, 0.26, 0.8, 0.75, 0.6, 0.34];
+  const tr = () => Tone.getContext().transport;
+  const hz = m => 440 * Math.pow(2, (m - 69) / 12);
+
+  function build() {
+    const T = Tone;
+    tr().swingSubdivision = '16n';
+
+    limiter = new T.Limiter(-1.5).toDestination();
+    master = new T.Gain(0).connect(limiter);
+    const comp = new T.Compressor({ threshold:-20, ratio:3, attack:0.01, release:0.25 }).connect(master);
+    const tone = new T.Filter(6000, 'lowpass').connect(comp);
+    const verb = new T.Reverb({ decay:4, preDelay:0.02, wet:0.28 }).connect(tone);
+    const musicBus = new T.Gain(1).connect(verb);
+    const ambBus = new T.Gain(1).connect(tone);
+    const layerGain = bus => { const g = new T.Gain(0).connect(bus); gains.push(g); return g; };
+
+    /* 1. 雨（強さは日によって少し変わる） */
+    const gRain = layerGain(ambBus);
+    I.rainN = new T.Noise('pink');
+    I.rainN.chain(new T.Filter(400, 'highpass'), new T.Filter(2400, 'lowpass'), gRain);
+    I.rainN.start();
+    const rumble = new T.Noise('brown');
+    rumble.chain(new T.Filter(220, 'lowpass'), gRain);
+    rumble.volume.value = -18; rumble.start();
+    const drop = new T.NoiseSynth({ noise:{type:'white'}, envelope:{attack:0.002, decay:0.02, sustain:0} });
+    const dropBP = new T.Filter(3500, 'bandpass'); dropBP.Q.value = 2;
+    drop.chain(dropBP, gRain); drop.volume.value = -32;
+    const dropLoop = new T.Loop(time => {
+      if (Math.random() < song.amb.dropP) drop.triggerAttackRelease(0.02, time, 0.2 + Math.random()*0.6);
+    }, '16n').start(0);
+    srcs[0].push(I.rainN, rumble, dropLoop);
+
+    /* 2. 焚き火（左）と虫（右）。パチパチの多さは日によって少し変わる */
+    const gFire = layerGain(ambBus);
+    const firePan = new T.Panner(-0.45).connect(gFire);
+    const fireN = new T.Noise('brown');
+    fireN.chain(new T.Filter(600, 'lowpass'), firePan);
+    fireN.volume.value = -20; fireN.start();
+    const crack = new T.NoiseSynth({ noise:{type:'white'}, envelope:{attack:0.002, decay:0.012, sustain:0} });
+    crack.chain(new T.Filter(2500, 'bandpass'), firePan); crack.volume.value = -19;
+    const crackLoop = new T.Loop(time => {
+      if (Math.random() < song.amb.crackP) crack.triggerAttackRelease(0.01, time, 0.3 + Math.random()*0.7);
+    }, '16n').start(0);
+    const bug = new T.Synth({ oscillator:{type:'sine'}, envelope:{attack:0.004, decay:0.03, sustain:0, release:0.02} });
+    bug.connect(new T.Panner(0.5).connect(gFire)); bug.volume.value = -36;
+    const bugLoop = new T.Loop(time => {
+      if (Math.random() < 0.55) {
+        const f = hz(song.bug[Math.random() < 0.5 ? 0 : 1]);
+        for (let i = 0; i < 3; i++) bug.triggerAttackRelease(f, 0.03, time + i*0.07, 0.6);
+      }
+    }, '2n').start('0:0:2');
+    srcs[1].push(fireN, crackLoop, bugLoop);
+
+    /* 3. lo-fiドラム */
+    const gDrums = layerGain(musicBus);
+    const drumLP = new T.Filter(3800, 'lowpass').connect(gDrums);
+    I.kick = new T.MembraneSynth({ pitchDecay:0.045, octaves:5, oscillator:{type:'sine'},
+      envelope:{attack:0.001, decay:0.38, sustain:0, release:0.1} }).connect(drumLP);
+    I.kick.volume.value = -5;
+    I.snare = new T.NoiseSynth({ noise:{type:'pink'}, envelope:{attack:0.002, decay:0.16, sustain:0} });
+    const snBP = new T.Filter(1600, 'bandpass'); snBP.Q.value = 0.8;
+    I.snare.chain(snBP, drumLP); I.snare.volume.value = -11;
+    I.hat = new T.NoiseSynth({ noise:{type:'white'}, envelope:{attack:0.001, decay:0.035, sustain:0} });
+    I.hat.chain(new T.Filter(7000, 'highpass'), new T.Filter(10000, 'lowpass'), gDrums); I.hat.volume.value = -25;
+
+    /* 4. ベース */
+    const gBass = layerGain(musicBus);
+    I.bass = new T.MonoSynth({
+      oscillator:{type:'triangle'}, filter:{Q:1, type:'lowpass'},
+      filterEnvelope:{attack:0.01, decay:0.3, sustain:0.4, release:0.4, baseFrequency:180, octaves:1.5},
+      envelope:{attack:0.01, decay:0.4, sustain:0.6, release:0.3}
+    }).connect(gBass);
+    I.bass.volume.value = -5;
+
+    /* 5. エレピ */
+    const gKeys = layerGain(musicBus);
+    const trem = new T.Tremolo(3.2, 0.25).connect(gKeys).start();
+    I.keys = new T.PolySynth(T.FMSynth, {
+      harmonicity:3, modulationIndex:1.4, oscillator:{type:'sine'}, modulation:{type:'sine'},
+      envelope:{attack:0.006, decay:1.6, sustain:0.25, release:1.4},
+      modulationEnvelope:{attack:0.002, decay:0.5, sustain:0.1, release:0.5}
+    }).connect(trem);
+    I.keys.volume.value = -16;
+
+    /* 6. メロディ */
+    const gMel = layerGain(musicBus);
+    const vib = new T.Vibrato(4.5, 0.06).connect(gMel);
+    I.mel = new T.Synth({ oscillator:{type:'triangle'},
+      envelope:{attack:0.03, decay:0.3, sustain:0.5, release:0.9} }).connect(vib);
+    I.mel.volume.value = -18;
+
+    /* 罰：音程がズレた不協和音 */
+    disGain = new T.Gain(0).connect(musicBus);
+    const disVib = new T.Vibrato(0.7, 0.35).connect(disGain);
+    I.dis = new T.PolySynth(T.Synth, { oscillator:{type:'sawtooth'}, detune:38,
+      envelope:{attack:0.4, decay:0.5, sustain:0.6, release:1.2} });
+    I.dis.chain(new T.Filter(1400, 'lowpass'), disVib); I.dis.volume.value = -23;
+
+    /* 切り替わりの合図（音楽オフでも鳴る。リミッターは通す） */
+    chime = new T.Synth({ oscillator:{type:'sine'}, envelope:{attack:0.01, decay:0.8, sustain:0, release:0.8} }).connect(limiter);
+    chime.volume.value = -24;
+  }
+
+  const loopPart = (cb, ev, len) => { const p = new Tone.Part(cb, ev).start(0); p.loop = true; p.loopEnd = len; return p; };
+
+  // その日の曲のフレーズを作る
+  function createParts(s) {
+    const D = DRUMS[s.drum];
+    const drumSeq = new Tone.Sequence((time, i) => {
+      if (D.K[i]) I.kick.triggerAttackRelease('C1', '8n', time, i === 0 ? 1 : 0.75);
+      if (D.S[i]) I.snare.triggerAttackRelease('16n', time, D.S[i] * 0.8);
+      if (D.H[i]) I.hat.triggerAttackRelease('32n', time, D.H[i]);
+    }, [...Array(16).keys()], '16n').start(0);
+
+    const bassEv = [], keyEv = [], disEv = [];
+    s.bars.forEach((b, bar) => {
+      const [r, f] = b.bass.map(hz), notes = b.chord.map(hz);
+      bassEv.push({ time:`${bar}:0:0`, n:r, d:'4n.' }, { time:`${bar}:1:2`, n:r, d:'8n' },
+                  { time:`${bar}:2:2`, n:f, d:'8n' }, { time:`${bar}:3:0`, n:r, d:'4n' });
+      keyEv.push({ time:`${bar}:0:0`, notes, d:'2n.', v:0.55 },
+                 { time:`${bar}:3:2`, notes:notes.slice(1), d:'8n', v:0.28 });
+      disEv.push({ time:`${bar}:0:0`, n:b.dis.map(hz) });
+    });
+    const bassPart = loopPart((time, e) => I.bass.triggerAttackRelease(e.n, e.d, time), bassEv, '4m');
+    const keyPart = loopPart((time, e) => {
+      e.notes.forEach((n, i) => I.keys.triggerAttackRelease(n, e.d, time + i*0.018, e.v)); // 軽くストラム
+    }, keyEv, '4m');
+    const eighth = 30 / s.bpm;
+    const melEv = s.melody.map(m => ({ time:`${m.bar}:${m.slot >> 1}:${(m.slot & 1) * 2}`, n:hz(m.midi), d:m.dur * eighth * 0.92 }));
+    const melPart = loopPart((time, e) => I.mel.triggerAttackRelease(e.n, e.d, time, 0.6), melEv, '8m');
+    const disPart = loopPart((time, e) => I.dis.triggerAttackRelease(e.n, '2n.', time, 0.6), disEv, '4m');
+
+    dyn = [[], [], [drumSeq], [bassPart], [keyPart], [melPart]];
+    disDyn = [disPart];
+  }
+
+  // 新しいパート：次の小節の頭から20秒かけてフェードイン
+  function fadeIn(i) {
+    setActive(i, true);
+    // Transportがまだ動き出す前（音の準備ができた直後）は、今から入れる
+    const t = tr().state === 'started' ? nextBar() : Tone.now() + 0.15, g = gains[i].gain;
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(0, t);
+    g.linearRampToValueAtTime(TARGET[i], t + 20);
+  }
+  // 聞こえていないレイヤーは音源ごと止めて、処理の負荷を減らす
+  function setActive(i, on) { srcs[i].concat(dyn[i]).forEach(s => { s.mute = !on; }); }
+  const nextBar = () => tr().nextSubdivision('1m');
+
+  function restore() {
+    for (let i = 0; i < 6; i++) {
+      const on = i < state.song.layers;
+      setActive(i, on);
+      if (on && pending.has(i)) fadeIn(i);
+      else gains[i].gain.rampTo(on ? TARGET[i] : 0, 0.5);
+    }
+    pending.clear();
+    disDyn.forEach(s => s.mute = !state.song.dis);
+    disGain.gain.rampTo(state.song.dis ? 1 : 0, 0.5);
+  }
+
+  // 曲を（作り直して）頭から鳴らす
+  function loadSong() {
+    const t = tr();
+    t.stop();
+    dyn.flat().concat(disDyn).forEach(p => p.dispose());
+    createParts(song);
+    t.bpm.value = song.bpm;
+    t.swing = song.swing;
+    I.rainN.volume.value = song.amb.rainDb;
+    t.position = 0;
+    restore();
+    t.start('+0.1');
+  }
+
+  const api = {
+    ensure() {
+      if (!window.Tone) return;
+      if (started) { // iPhoneなどで止まった音声を、ボタン操作のときに再開する
+        if (ready && Tone.getContext().state !== 'running') Tone.getContext().resume();
+        return;
+      }
+      started = true;
+      // iPhone（Safari 16.4以降）：マナーモードでも鳴るように「再生用」の音声として扱う
+      try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+      Tone.start().then(() => {
+        if (!ready) { build(); ready = true; loadSong(); }
+        api.applyVol(3); // 再生開始は3秒かけてフェードイン
+      }).catch(() => { started = false; });
+    },
+    // 日付が変わった／テストで別の日にしたとき
+    setSong() { if (ready) loadSong(); },
+    applyVol(ramp = 0.3) {
+      if (!ready) return;
+      master.gain.rampTo(state.settings.music ? state.settings.vol : 0, ramp);
+    },
+    // 新しいレイヤー：次の小節の頭から20秒かけてフェードイン
+    addLayer(i) {
+      if (!ready) { pending.add(i); return; }
+      fadeIn(i);
+    },
+    setDis(on) {
+      if (!ready) return;
+      if (on) disDyn.forEach(s => s.mute = false);
+      disGain.gain.rampTo(on ? 1 : 0, 4, nextBar());
+      if (!on) tr().scheduleOnce(() => { if (!state.song.dis) disDyn.forEach(s => s.mute = true); }, '+9');
+    },
+    resetAll() {
+      if (!ready) return;
+      gains.forEach(g => g.gain.rampTo(0, 3));
+      disGain.gain.rampTo(0, 3);
+      tr().scheduleOnce(() => {
+        for (let i = state.song.layers; i < 6; i++) setActive(i, false);
+        if (!state.song.dis) disDyn.forEach(s => s.mute = true);
+      }, '+4');
+    },
+    chime(up) {
+      if (!ready) return;
+      // チャイムもその日のキー（主音と5度）で鳴らす
+      const lo = hz(placeIn(song.tonic + 7, 74)), hi = hz(placeIn(song.tonic + 7, 74) + 5);
+      tr().scheduleOnce(time => {
+        chime.triggerAttackRelease(up ? lo : hi, 0.4, time);
+        chime.triggerAttackRelease(up ? hi : lo, 0.6, time + 0.28);
+      }, '+0.05');
+    }
+  };
+  return api;
+})();
+
+/* ============ 夜の街（ドット絵） ============ */
+function mulberry32(a) {
+  return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+}
+const ri = (rnd, a, b) => a + Math.floor(rnd() * (b - a + 1)); // a〜bの整数
+
+// cw×ch は低解像度（ドット）の大きさ
+function genCity(cw, ch) {
+  const rnd = mulberry32(1127);
+  const ground = ch - Math.max(3, Math.round(ch * 0.045));
+  const far = [], near = [], wins = [];
+
+  let x = -2;
+  while (x < cw) {
+    const w = ri(rnd, 5, 22), h = Math.round(ch * (0.17 + rnd() * 0.27));
+    far.push({ x, y: ground - h, w, h });
+    x += w + (rnd() < 0.25 ? ri(rnd, 1, 2) : 0);
+  }
+  x = -3;
+  while (x < cw) {
+    const w = ri(rnd, 7, 34);
+    const maxH = (x + w / 2 < cw * 0.55) ? 0.40 : 0.58; // 左側はタイマーの邪魔をしない高さに
+    const h = Math.round(ch * (0.07 + rnd() * (maxH - 0.07)));
+    const b = { x, y: ground - h, w, h };
+    if (rnd() < 0.35) b.lip = true;                                                      // 屋上のふち
+    if (rnd() < 0.3)  b.step = { x: x + ri(rnd, 1, Math.max(1, w >> 2)), w: ri(rnd, 3, Math.max(3, w >> 1)), h: ri(rnd, 2, 6) };
+    if (rnd() < 0.3)  b.tank = { x: x + ri(rnd, 1, Math.max(1, w - 5)), w: ri(rnd, 3, 4), h: ri(rnd, 2, 3) };
+    if (rnd() < 0.3)  b.antenna = { x: x + ri(rnd, 1, Math.max(1, w - 2)), h: ri(rnd, 3, 10) };
+    near.push(b);
+    x += w + (rnd() < 0.3 ? ri(rnd, 1, 5) : 0);
+  }
+
+  // 窓：ビルごとに大きさ・間隔・欠け方をバラバラにする
+  const addWins = (b, isFar) => {
+    const ww = isFar ? 1 : (rnd() < 0.6 ? 1 : 2);
+    const wh = isFar ? 1 : (rnd() < 0.5 ? 1 : 2);
+    const gx = ww + ri(rnd, 1, isFar ? 2 : 3);
+    const gy = wh + ri(rnd, 1, isFar ? 2 : 3);
+    const mx = ri(rnd, 1, 3), mt = ri(rnd, 1, 3);
+    const missing = rnd() * 0.3;
+    const sleepy = rnd() < 0.3;
+    for (let yy = b.y + mt; yy + wh <= ground - 2; yy += gy) {
+      if (rnd() < 0.08) continue; // ときどき1フロア丸ごと窓がない
+      for (let xx = b.x + mx; xx + ww <= b.x + b.w - mx; xx += gx) {
+        if (rnd() < missing) continue;
+        if (isFar && near.some(n => xx + ww > n.x && xx < n.x + n.w && yy + wh > n.y - 1)) continue;
+        const wide = !isFar && rnd() < 0.05 ? 1 : 0; // たまに横長の窓
+        wins.push({ x: xx, y: yy, w: ww + wide, h: wh, far: isFar,
+          r: rnd() * (sleepy ? 1.7 : 1),
+          col: WIN_COLORS[Math.floor(rnd() * WIN_COLORS.length)],
+          flick: rnd() < 0.08, ph: rnd() * 100, sp: 0.5 + rnd() * 2 });
+      }
+    }
+  };
+  far.forEach(b => addWins(b, true));
+  near.forEach(b => addWins(b, false));
+  return { cw, ch, far, near, wins, ground };
+}
+
+const threshold = level => 0.025 + level * 0.08; // レイヤー数 → 灯る窓の割合
+function drawCity(ctx, city, level, t, dis) {
+  ctx.fillStyle = COL.bg; ctx.fillRect(0, 0, city.cw, city.ch);
+  ctx.fillStyle = COL.far;
+  city.far.forEach(b => ctx.fillRect(b.x, b.y, b.w, b.h + 1));
+  ctx.fillStyle = COL.near;
+  city.near.forEach(b => {
+    ctx.fillRect(b.x, b.y, b.w, b.h + 1);
+    if (b.lip) ctx.fillRect(b.x - 1, b.y, b.w + 2, 1);
+    if (b.step) ctx.fillRect(b.step.x, b.y - b.step.h, b.step.w, b.step.h);
+    if (b.tank) {
+      const k = b.tank;
+      ctx.fillRect(k.x, b.y - k.h - 1, k.w, k.h);
+      ctx.fillRect(k.x, b.y - 1, 1, 1); ctx.fillRect(k.x + k.w - 1, b.y - 1, 1, 1);
+    }
+    if (b.antenna) ctx.fillRect(b.antenna.x, b.y - b.antenna.h, 1, b.antenna.h);
+  });
+  const thr = threshold(level);
+  for (const w of city.wins) {
+    let a = Math.min(1, Math.max(0, (thr - w.r) * 90));
+    if (a <= 0) continue;
+    if (w.flick) {
+      const n = Math.sin(t * w.sp + w.ph) * Math.sin(t * w.sp * 2.7 + w.ph * 3);
+      if (dis) { if (Math.sin(t * 23 + w.x) * Math.sin(t * 7.3 + w.y) > 0.1) a *= 0.12; } // 不協和音のあいだ、強くちらつく
+      else if (n > 0.9) a *= 0.72;                                                       // ふだんは、たまにかすかに
+    }
+    ctx.globalAlpha = a * (w.far ? 0.5 : 0.9);
+    ctx.fillStyle = w.col;
+    ctx.fillRect(w.x, w.y, w.w, w.h);
+  }
+  ctx.globalAlpha = 1;
+}
+// 雨：細い斜めの線を1ドットずつ描く
+const RAIN_ALPHA = [0.1, 0.16, 0.24];
+function drawRain(ctx, drops) {
+  for (let b = 0; b < 3; b++) {
+    ctx.fillStyle = `rgba(${COL.gray},${RAIN_ALPHA[b]})`;
+    for (const d of drops) {
+      if (d.b !== b) continue;
+      for (let i = 0; i < d.l; i++) ctx.fillRect(Math.floor(d.x - i * 0.35), Math.floor(d.y - i), 1, 1);
+    }
+  }
+}
+function drawSill(ctx, city) {
+  ctx.fillStyle = COL.frame;
+  ctx.fillRect(0, city.ground, city.cw, city.ch - city.ground);
+}
+
+const cv = $('#city'), cx = cv.getContext('2d');
+let city, drops = [], glass = [], mullionX = 0;
+let litF = state.song.layers, lastT = 0, rafId = 0, litTarget = litF, litRate = 1 / 20;
+
+function newDrop(anyY) {
+  return { x: Math.random() * city.cw * 1.15 - city.cw * 0.15, y: anyY ? Math.random() * city.ch : -8,
+    l: 3 + Math.floor(Math.random() * 4), v: 110 + Math.random() * 80, b: Math.floor(Math.random() * 3) };
+}
+function resize() {
+  const W = innerWidth, H = innerHeight;
+  const P = Math.max(3, Math.round(W / 320));    // 1ドットの大きさ（画面px）
+  const cw = Math.ceil(W / P), ch = Math.ceil(H / P);
+  cv.width = cw; cv.height = ch;
+  cv.style.width = cw * P + 'px'; cv.style.height = ch * P + 'px';
+  city = genCity(cw, ch);
+  mullionX = cw < 160 ? Math.round(cw * 0.86) : Math.round(cw * 0.64);
+  drops = Array.from({ length: Math.min(500, Math.round(cw * ch / 150)) }, () => newDrop(true));
+  glass = Array.from({ length: Math.round(drops.length / 10) }, () => ({
+    x: Math.floor(Math.random() * cw), y: Math.random() * city.ground, h: Math.random() < 0.3 ? 2 : 1, vy: 0
+  }));
+  draw(0, performance.now() / 1000);
+}
+function draw(dt, t) {
+  const target = state.song.layers;
+  if (target !== litTarget) { litTarget = target; litRate = Math.max(1, Math.abs(target - litF)) / 20; }
+  if (litF !== target) { // 20秒かけて窓が順に灯る
+    const step = dt * litRate;
+    litF = Math.abs(target - litF) <= step ? target : litF + Math.sign(target - litF) * step;
+  }
+  drawCity(cx, city, litF, t, state.song.dis);
+  for (const d of drops) {
+    d.y += d.v * dt; d.x += d.v * 0.35 * dt;
+    if (d.y - d.l > city.ch) Object.assign(d, newDrop(false));
+  }
+  drawRain(cx, drops);
+  cx.fillStyle = `rgba(${COL.gray},0.22)`; // 窓ガラスの水滴
+  for (const g of glass) {
+    if (g.vy === 0 && Math.random() < 0.0015) g.vy = 4 + Math.random() * 10;
+    if (g.vy > 0) { g.y += g.vy * dt; if (Math.random() < 0.02) g.vy = 0; if (g.y > city.ground) { g.y = 0; g.vy = 0; } }
+    cx.fillRect(g.x, Math.floor(g.y), 1, g.h);
+  }
+  cx.fillStyle = COL.frame; // 部屋の窓枠
+  cx.fillRect(mullionX, 0, 2, city.ch);
+  drawSill(cx, city);
+}
+// 描画は約30fps。タブが見えていない間は止める
+function loop(now) {
+  rafId = requestAnimationFrame(loop);
+  const dt = (now - lastT) / 1000;
+  if (dt < 1 / 31) return;
+  lastT = now;
+  draw(Math.min(0.1, dt), now / 1000);
+}
+function startDraw() { if (!rafId) { lastT = performance.now(); rafId = requestAnimationFrame(loop); } }
+function stopDraw() { cancelAnimationFrame(rafId); rafId = 0; }
+addEventListener('resize', resize);
+resize();
+startDraw();
+
+/* フィルムグレイン：小さなノイズ画像を1枚作って、画面全体に薄く重ねる */
+(() => {
+  const g = document.createElement('canvas'); g.width = g.height = 96;
+  const gx = g.getContext('2d'), img = gx.createImageData(96, 96);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const v = Math.random() * 255;
+    img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = 255;
+  }
+  gx.putImageData(img, 0, 0);
+  const el = $('#grain');
+  el.style.backgroundImage = `url(${g.toDataURL()})`;
+  el.style.backgroundSize = '192px 192px';
+})();
+
+/* ============ タイマー ============
+   残り時間は「終わる予定の時刻 − 今の時刻（Date.now）」で毎回計算する。
+   画面を閉じていた間に終わった集中・休憩も、戻ってきたときに順番に処理して追いつく。
+   実行中の状態は localStorage にも残すので、スマホでページが閉じられても続きから計算できる。 */
+let phase = 'idle'; // idle | focus | break
+let startedAt = 0, endAt = 0, tauntTimer = 0, pendingTaunt = '';
+// 自動ループ：round = 今何回目か（0 = ループしていない）、total = 今回のループの回数
+let round = 0, total = 0, longNow = false;
+const focusSec = () => state.settings.test ? 60 : Math.round(state.settings.focus * 60);
+const breakSec = () => state.settings.test ? 60 : Math.round(state.settings.brk * 60);
+const longSec = () => state.settings.test ? 60 : 15 * 60;
+const fmt = sec => `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+const fmtDur = sec => { const m = Math.floor(sec / 60), h = Math.floor(m / 60); return h ? `${h}時間${m % 60}分` : `${m}分`; };
+
+const RUN = 'amemachi-run';
+function saveRun() {
+  if (phase === 'idle') localStorage.removeItem(RUN);
+  else localStorage.setItem(RUN, JSON.stringify({ phase, startedAt, endAt, round, total, longNow }));
+}
+function loadRun() {
+  try {
+    const r = JSON.parse(localStorage.getItem(RUN));
+    if (r && (r.phase === 'focus' || r.phase === 'break') && r.endAt > 0) {
+      ({ phase, startedAt, endAt, round, total, longNow } = r);
+    }
+  } catch (e) {}
+}
+
+function checkDate() {
+  if (phase === 'focus') return;
+  if (state.song.date !== todayStr()) {
+    state.song = { date: todayStr(), layers: 0, dis: false };
+    save(); audio.resetAll();
+    song = genSong(todayStr()); // 日付が変わったら曲も変わる
+    audio.setSong();
+    render();
+  }
+}
+// auto = 休憩明けに自動で次の集中へ進むとき / at = 集中が始まった時刻（追いつき処理用）
+function startFocus(auto, at) {
+  checkDate();
+  if (!auto) { round = 1; total = state.settings.rounds; showDone(''); }
+  // 開始時：雨と焚き火を同時に入れる
+  if (state.song.layers < 2) {
+    const from = state.song.layers;
+    state.song.layers = 2; save();
+    for (let i = from; i < 2; i++) audio.addLayer(i);
+  }
+  phase = 'focus';
+  startedAt = at || Date.now(); endAt = startedAt + focusSec() * 1000;
+  hideTaunt(); saveRun(); render();
+}
+// やめた扱いになるのは「やめる」ボタンを押したとき（厳しいモードなら別タブ移動も）だけ
+function quitFocus() {
+  state.log.push({ d: todayStr(new Date(startedAt)), sec: Math.floor((Date.now() - startedAt) / 1000), done: false });
+  state.song.dis = true;
+  save();
+  phase = 'idle';
+  round = 0; // ループもここで止まる
+  audio.setDis(true);
+  showTaunt(TAUNTS[Math.floor(Math.random() * TAUNTS.length)]);
+  saveRun(); render();
+}
+// live = 今まさに終わった（false = 画面を閉じていた間に終わっていた分の追いつき）
+function completeFocus(live) {
+  const doneAt = endAt;
+  state.log.push({ d: todayStr(new Date(doneAt)), sec: Math.round((doneAt - startedAt) / 1000), done: true });
+  phase = 'break';
+  checkDate();
+  if (state.song.dis) { state.song.dis = false; audio.setDis(false); }
+  // 1回目の集中→ドラム、2回目→ベース、3回目→エレピ、4回目→メロディ（ここで完成）
+  if (state.song.layers < 6) {
+    state.song.layers++;
+    audio.addLayer(state.song.layers - 1);
+    if (state.song.layers === 6) showDone('今日の曲ができました。');
+  }
+  save();
+  longNow = state.settings.longBreak && round % 4 === 0; // 4回ごとに長い休憩
+  endAt = doneAt + (longNow ? longSec() : breakSec()) * 1000;
+  if (round >= total) showDone(state.song.layers >= 6 ? '今日の曲ができました。' : '今日のループが終わりました。');
+  if (live) audio.chime(true);
+  saveRun(); render();
+}
+// 休憩の終わり：回数が残っていれば自動で次の集中へ
+// how = 'live'（今終わった）/ 'catchup'（追いつき）/ 'manual'（「次の集中へ」を押した）
+function endBreak(how) {
+  if (round > 0 && round < total) {
+    const at = how === 'manual' ? Date.now() : endAt;
+    round++;
+    if (how === 'live') audio.chime(false);
+    startFocus(true, at);
+    return;
+  }
+  stopLoop(how === 'live');
+}
+// 休憩中に「ここで終える」：集中は終えているので不協和音は入れない
+function stopLoop(chime) {
+  phase = 'idle'; round = 0;
+  if (chime) audio.chime(false);
+  saveRun(); render();
+}
+function showDone(text) {
+  $('#doneText').textContent = text;
+  $('#done').classList.toggle('show', !!text);
+}
+
+function showTaunt(text) {
+  if (document.hidden) { pendingTaunt = text; return; } // 戻ってきたときに見せる
+  const el = $('#taunt'); el.textContent = text; el.classList.add('show');
+  clearTimeout(tauntTimer); tauntTimer = setTimeout(hideTaunt, 8000);
+}
+function hideTaunt() { $('#taunt').classList.remove('show'); }
+
+/* 画面を暗くしない（Wake Lock API。対応していないブラウザでは何もしない） */
+let wakeLock = null, wakeAsking = false;
+async function syncWake() {
+  if (!('wakeLock' in navigator)) return;
+  if (phase === 'idle') {
+    if (wakeLock) { const w = wakeLock; wakeLock = null; w.release().catch(() => {}); }
+    return;
+  }
+  if (wakeLock || wakeAsking || document.hidden) return;
+  wakeAsking = true;
+  try {
+    wakeLock = await navigator.wakeLock.request('screen');
+    wakeLock.addEventListener('release', () => { wakeLock = null; });
+    if (phase === 'idle') syncWake();
+  } catch (e) { wakeLock = null; }
+  wakeAsking = false;
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    stopDraw();
+    if (phase === 'focus' && state.settings.strict) quitFocus();
+  } else {
+    startDraw();
+    tick();
+    syncWake(); // 画面を離れるとロックは外れるので、戻ったら取り直す
+    if (pendingTaunt) { const t = pendingTaunt; pendingTaunt = ''; showTaunt(t); }
+  }
+});
+
+/* ============ 表示 ============ */
+function stats() {
+  const t = todayStr();
+  const ws = new Date(); ws.setDate(ws.getDate() - (ws.getDay() + 6) % 7);
+  const wk = todayStr(ws);
+  let today = 0, week = 0, done = 0, quit = 0;
+  for (const e of state.log) {
+    if (e.done && e.d >= wk) week += e.sec;
+    if (e.d === t) { if (e.done) { today += e.sec; done++; } else quit++; }
+  }
+  return { today, week, done, quit };
+}
+function render() {
+  const ph = $('#phase');
+  ph.textContent = { idle:'待機', focus:'集中', break: longNow ? '長い休憩' : '休憩' }[phase];
+  ph.className = 'phase ' + phase;
+  $('#round').textContent = phase === 'idle' ? `全${state.settings.rounds}回` : `${round} / ${total}回目`;
+
+  const last = round >= total;
+  $('#controls').innerHTML = {
+    idle:  '<button class="btn-main" data-act="go">開始</button>',
+    focus: '<button class="btn-sub" data-act="quit">やめる</button>',
+    break: last
+      ? '<button class="btn-sub" data-act="stop">休憩を終える</button>'
+      : '<button class="btn-sub" data-act="skip">次の集中へ</button><button class="btn-sub" data-act="stop">ここで終える</button>'
+  }[phase];
+
+  $('#songName').textContent = song.title;
+  $('#layers').innerHTML = LAYERS.map((n, i) =>
+    `<span class="${i < state.song.layers ? 'on' : ''}">${n}</span>`).join('<i>/</i>');
+
+  const note = $('#note'), L = state.song.layers;
+  note.className = 'note';
+  if (state.song.dis) {
+    note.textContent = 'ずれた音が混ざっている。次の集中を最後まで終えると消える。';
+    note.classList.add('warn');
+  } else if (L < 2) {
+    note.textContent = '開始すると、雨と焚き火が入る。';
+  } else if (phase === 'break' && L > 2) {
+    note.textContent = `${LAYERS[L - 1]}が入った。`;
+  } else if (L >= 6) {
+    note.textContent = '今日の曲は、もう全部そろっている。';
+  } else {
+    note.textContent = `この集中を終えると、${LAYERS[L]}が入る。`;
+  }
+
+  const st = stats();
+  $('#stats').innerHTML =
+    `<dt>今日</dt><dd>${fmtDur(st.today)}</dd><dt>今週</dt><dd>${fmtDur(st.week)}</dd>` +
+    `<dt>完了</dt><dd>${st.done}回</dd><dt>中断</dt><dd>${st.quit}回</dd>`;
+  showTime();
+  syncWake();
+}
+// 終わる時刻を過ぎていたら、過ぎた分だけ順番に進める
+function catchUp() {
+  let guard = 0;
+  while (phase !== 'idle' && Date.now() >= endAt && guard++ < 40) {
+    const live = Date.now() - endAt < 3000; // 3秒以内なら「今終わった」とみなしてチャイムを鳴らす
+    if (phase === 'focus') completeFocus(live);
+    else endBreak(live ? 'live' : 'catchup');
+  }
+}
+let lastShown = '';
+function showTime() {
+  const sec = phase === 'idle' ? focusSec() : Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
+  const txt = fmt(sec);
+  if (txt !== lastShown) {
+    $('#time').textContent = txt; lastShown = txt;
+    document.title = phase === 'idle' ? '雨の街' : `${txt} ${phase === 'focus' ? '集中' : '休憩'}`;
+  }
+}
+function tick() { catchUp(); showTime(); }
+setInterval(() => { tick(); if (phase === 'idle') checkDate(); }, 250);
+
+$('#controls').addEventListener('click', e => {
+  const act = e.target.closest('button')?.dataset.act;
+  if (!act) return;
+  audio.ensure(); // 音はボタンを押したときに鳴らし始める（iPhoneはこれが必要）
+  if (act === 'go') startFocus(false);
+  else if (act === 'quit') quitFocus();
+  else if (act === 'skip') endBreak('manual');
+  else if (act === 'stop') stopLoop(false);
+});
+$('#doneX').onclick = () => { if (!$('#recPanel').classList.contains('open')) openPanel('rec'); };
+// どこかをタップ／クリックしたときにも音を起動・再開（iPhoneは touchend / click が必要）
+['click', 'touchend'].forEach(ev => document.addEventListener(ev, () => { if (state.settings.music) audio.ensure(); }, { passive: true }));
+
+/* 初めてスマホで開いたときの案内（1回だけ） */
+const NOTICE = 'amemachi-notice';
+if (matchMedia('(pointer:coarse)').matches && !localStorage.getItem(NOTICE)) $('#notice').classList.add('show');
+$('#noticeOk').onclick = () => { localStorage.setItem(NOTICE, '1'); $('#notice').classList.remove('show'); };
+
+loadRun();
+
+/* ============ 設定 ============ */
+function openPanel(which) {
+  const set = $('#setPanel'), rec = $('#recPanel');
+  const openSet = which === 'set' && !set.classList.contains('open');
+  const openRec = which === 'rec' && !rec.classList.contains('open');
+  set.classList.toggle('open', openSet); $('#openSet').classList.toggle('active', openSet);
+  rec.classList.toggle('open', openRec); $('#openRec').classList.toggle('active', openRec);
+  if (openRec) buildRecord();
+}
+$('#openSet').onclick = () => openPanel('set');
+$('#openRec').onclick = () => openPanel('rec');
+addEventListener('keydown', e => { if (e.key === 'Escape') openPanel(null); });
+
+function syncSettings() {
+  const s = state.settings;
+  $('#inFocus').value = s.focus; $('#inBreak').value = s.brk; $('#inVol').value = s.vol;
+  $('#volVal').textContent = Math.round(s.vol * 100);
+  const tg = (id, on) => { $(id).textContent = on ? 'オン' : 'オフ'; $(id).classList.toggle('on', on); };
+  tg('#tgTest', s.test); tg('#tgMusic', s.music); tg('#tgStrict', s.strict); tg('#tgLong', s.longBreak);
+  $('#inRounds').value = s.rounds;
+}
+$('#inRounds').onchange = e => { state.settings.rounds = clampNum(e.target.value, 1, 8, 4); save(); syncSettings(); render(); };
+$('#tgLong').onclick = () => { state.settings.longBreak = !state.settings.longBreak; save(); syncSettings(); };
+const clampNum = (v, lo, hi, d) => { v = Math.round(Number(v)); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; };
+$('#inFocus').onchange = e => { state.settings.focus = clampNum(e.target.value, 1, 120, 25); save(); syncSettings(); render(); };
+$('#inBreak').onchange = e => { state.settings.brk = clampNum(e.target.value, 1, 60, 5); save(); syncSettings(); };
+$('#tgTest').onclick = () => { state.settings.test = !state.settings.test; save(); syncSettings(); render(); };
+$('#tgStrict').onclick = () => { state.settings.strict = !state.settings.strict; save(); syncSettings(); };
+$('#tgMusic').onclick = () => {
+  state.settings.music = !state.settings.music; save(); syncSettings();
+  if (state.settings.music) audio.ensure();
+  audio.applyVol(state.settings.music ? 3 : 0.8);
+};
+$('#inVol').oninput = e => {
+  state.settings.vol = Number(e.target.value); save();
+  $('#volVal').textContent = Math.round(state.settings.vol * 100);
+  audio.applyVol();
+};
+
+/* ============ 今日の記録（画像を作って X の投稿画面を開く） ============ */
+let recCanvas = null;
+async function buildRecord() {
+  try {
+    await Promise.all([document.fonts.load('200 112px "Noto Sans JP"'), document.fonts.load('300 20px "Noto Sans JP"')]);
+  } catch (e) {}
+  const RW = 1200, RH = 675, P = 4;
+  // ドット絵の街を小さく描いてから、ぼかさずに4倍へ拡大
+  const lo = document.createElement('canvas'); lo.width = RW / P; lo.height = Math.ceil(RH / P);
+  const lx = lo.getContext('2d');
+  const rc = genCity(lo.width, lo.height);
+  drawCity(lx, rc, state.song.layers, 0, false);
+  const r = mulberry32(42);
+  drawRain(lx, Array.from({ length: 160 }, () => ({ x: r() * lo.width, y: r() * lo.height, l: 3 + Math.floor(r() * 4), b: Math.floor(r() * 3) })));
+  drawSill(lx, rc);
+
+  const c = document.createElement('canvas'); c.width = RW; c.height = RH;
+  const x = c.getContext('2d');
+  x.imageSmoothingEnabled = false;
+  x.drawImage(lo, 0, 0, lo.width * P, lo.height * P);
+
+  const st = stats(), d = new Date();
+  const ff = '"Noto Sans JP", sans-serif';
+  x.fillStyle = `rgb(${COL.gray})`;
+  x.globalAlpha = 0.55; x.font = `300 20px ${ff}`;
+  x.fillText(`${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}　今日の集中`, 64, 92);
+  x.globalAlpha = 1; x.font = `200 112px ${ff}`;
+  x.fillText(fmtDur(st.today), 56, 206);
+  x.globalAlpha = 0.65; x.font = `300 20px ${ff}`;
+  x.fillText(`完了 ${st.done}回　中断 ${st.quit}回`, 64, 256);
+  x.globalAlpha = 1; x.fillStyle = COL.orange;
+  x.fillText(`今日の曲 ${song.keyName} / ${song.bpm}　${state.song.layers}/6`, 64, 292);
+  x.fillStyle = `rgb(${COL.gray})`; x.globalAlpha = 0.35; x.font = `300 15px ${ff}`;
+  x.textAlign = 'right'; x.fillText('雨の街', RW - 40, RH - 44);
+  // 画像にもうっすらグレイン
+  const gr = mulberry32(7);
+  for (let i = 0; i < 9000; i++) {
+    x.globalAlpha = 0.03 + gr() * 0.04;
+    x.fillStyle = gr() < 0.5 ? '#000' : `rgb(${COL.gray})`;
+    x.fillRect(Math.floor(gr() * RW), Math.floor(gr() * RH), 2, 2);
+  }
+  x.globalAlpha = 1;
+  recCanvas = c;
+  $('#recImg').src = c.toDataURL('image/png');
+}
+$('#postX').onclick = () => {
+  if (!recCanvas) return;
+  const a = document.createElement('a');
+  a.href = recCanvas.toDataURL('image/png');
+  a.download = `amemachi-${todayStr().replace(/-/g, '')}.png`;
+  a.click();
+  const st = stats();
+  const text = `今日の集中 ${fmtDur(st.today)}（${st.done}回）\n雨の夜の街に、灯りが少し増えた。\n#ポモドーロ`;
+  window.open('https://x.com/intent/tweet?text=' + encodeURIComponent(text), '_blank', 'noopener');
+};
+
+syncSettings();
+render();
+})();
+</script>
+</body>
+</html>
