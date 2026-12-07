@@ -1,6 +1,6 @@
 {
-  "name": "雨の街",
-  "short_name": "雨の街",
+  "name": "不協和音タイマー",
+  "short_name": "不協和音タイマー",
   "description": "集中するほど今日の曲が育つ、雨の夜の街のポモドーロタイマー",
   "lang": "ja",
   "start_url": "./index.html",

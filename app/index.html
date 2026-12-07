@@ -3,7 +3,22 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>雨の街</title>
+<title>不協和音タイマー</title>
+<meta name="description" content="集中するほど、曲が育つ。サボると、音がズレる。">
+<!-- OGP（XなどでURLを共有したときの表示）。og:image は仮：紹介ページを作るときに 1200x630 の画像へ差し替え、twitter:card も summary_large_image にする -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="不協和音タイマー">
+<meta property="og:locale" content="ja_JP">
+<meta property="og:title" content="不協和音タイマー">
+<meta property="og:description" content="集中するほど、曲が育つ。サボると、音がズレる。">
+<meta property="og:url" content="https://emoking19.github.io/fukyowaon-timer/app/">
+<meta property="og:image" content="https://emoking19.github.io/fukyowaon-timer/app/icons/icon-512.png">
+<meta property="og:image:width" content="512">
+<meta property="og:image:height" content="512">
+<meta property="og:image:alt" content="ドット絵の夜の街の窓">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="不協和音タイマー">
+<meta name="twitter:description" content="集中するほど、曲が育つ。サボると、音がズレる。">
 <meta name="theme-color" content="#0f1724">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/icon-192.png">
@@ -11,7 +26,8 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="雨の街">
+<meta name="apple-mobile-web-app-title" content="不協和音タイマー">
+<meta name="application-name" content="不協和音タイマー">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@200;300;400&display=swap" rel="stylesheet">
@@ -73,6 +89,7 @@ canvas#city{position:fixed;left:0;top:0;display:block;
 .layers i{font-style:normal;opacity:.18;margin:0 .5em}
 .note{opacity:.45}
 .note.warn{color:var(--orange);opacity:.8}
+.soundwarn{margin-top:14px;font-size:12px;letter-spacing:.08em;line-height:1.8;color:var(--orange);opacity:.85}
 .taunt{margin-top:18px;font-size:15px;letter-spacing:.08em;min-height:1.6em;
   opacity:0;transition:opacity 1.2s}
 .taunt.show{opacity:.85}
@@ -178,6 +195,7 @@ button{touch-action:manipulation}
   <div class="phase-line"><span class="phase" id="phase">待機</span><span class="round" id="round"></span></div>
   <div class="time" id="time">25:00</div>
   <div class="controls" id="controls"></div>
+  <p class="soundwarn" id="soundWarn" hidden>音が出ないときは、マナーモードと音量を確認してください</p>
   <div class="song">
     <div class="label" id="songName">今日の曲</div>
     <div class="layers" id="layers"></div>
@@ -210,7 +228,7 @@ button{touch-action:manipulation}
 <div class="panel" id="recPanel">
   <h2>今日の記録</h2>
   <img id="recImg" alt="今日の記録画像">
-  <button class="btn-main" id="postX">画像を保存して X を開く</button>
+  <button class="btn-main" id="postX">画像を保存してXを開く</button>
   <p class="small">Xの投稿画面に画像は自動で添付できないため、保存された画像を投稿画面で添付してください。投稿はご自身の操作で行われます。</p>
 </div>
 
@@ -404,12 +422,28 @@ let song = genSong(todayStr());
 
 /* ============ 音楽（Tone.js） ============
    ・latencyHint "playback"：音のバッファを大きくとり、裏タブで処理が遅れても途切れにくくする
-   ・音を鳴らすタイミングはすべて Transport（音声側の時計）で予約する */
-if (window.Tone) {
-  try { Tone.setContext(new Tone.Context({ latencyHint:'playback', lookAhead:0.25 })); } catch (e) {}
+   ・音を鳴らすタイミングはすべて Transport（音声側の時計）で予約する
+   ・スマホ対策：音声の仕組み（AudioContext）は、ページを開いたときではなく
+     ボタンを押したときの処理の中で作って resume() する（await を挟まない）。
+     うまく動かなかったときは、次にタップしたときにやり直す */
+const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+// 無音のWAV（0.5秒）。古いiPhoneで、マナーモードでも鳴るようにするために流す
+function silentWav() {
+  const n = 4000, b = new Uint8Array(44 + n), v = new DataView(b.buffer);
+  const w = (o, s) => { for (let i = 0; i < s.length; i++) b[o + i] = s.charCodeAt(i); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVE'); w(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true);
+  w(36, 'data'); v.setUint32(40, n, true); b.fill(128, 44); // 8bitの無音は128
+  let s = ''; for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
+  return 'data:audio/wav;base64,' + btoa(s);
 }
+// 「音が出ないときは…」の表示
+let warnTimer = 0;
+function soundWarn(on) { const el = document.getElementById('soundWarn'); if (el) el.hidden = !on; }
+
 const audio = (() => {
-  let started = false, ready = false;
+  let ctxMade = false, ready = false, unlocked = false, watching = false, silentEl = null;
   const pending = new Set(); // 音の準備ができる前に入ったパート
   let master, limiter, chime, disGain;
   const I = {};                               // 楽器
@@ -593,20 +627,58 @@ const audio = (() => {
     t.start('+0.1');
   }
 
+  // 鳴っているか見張る：止まったまま1.5秒たったら案内を出し、動き出したら消す
+  function watch(raw) {
+    if (!watching) {
+      watching = true;
+      raw.addEventListener('statechange', () => {
+        if (raw.state === 'running') { clearTimeout(warnTimer); soundWarn(false); }
+      });
+    }
+    if (raw.state === 'running') { soundWarn(false); return; }
+    clearTimeout(warnTimer);
+    warnTimer = setTimeout(() => {
+      if (raw.state !== 'running' && state.settings.music && !document.hidden) soundWarn(true);
+    }, 1500);
+  }
+
   const api = {
+    // ボタンやタップの処理の中から直接呼ぶ（await を挟まない）
     ensure() {
-      if (!window.Tone) return;
-      if (started) { // iPhoneなどで止まった音声を、ボタン操作のときに再開する
-        if (ready && Tone.getContext().state !== 'running') Tone.getContext().resume();
-        return;
+      if (!window.Tone) { soundWarn(true); return; } // Tone.js が読み込めなかった
+      // iPhone（iOS 17以降）：マナーモードでも鳴るように「再生用」の音声として扱う
+      try { if (navigator.audioSession && navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback'; } catch (e) {}
+      // 1. 音声の仕組みを作る（最初の1回だけ。タップの処理の中で作る）
+      if (!ctxMade) {
+        ctxMade = true;
+        try { Tone.setContext(new Tone.Context({ latencyHint:'playback', lookAhead:0.25 })); } catch (e) {}
       }
-      started = true;
-      // iPhone（Safari 16.4以降）：マナーモードでも鳴るように「再生用」の音声として扱う
-      try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
-      Tone.start().then(() => {
-        if (!ready) { build(); ready = true; loadSong(); }
-        api.applyVol(3); // 再生開始は3秒かけてフェードイン
-      }).catch(() => { started = false; });
+      const raw = Tone.getContext().rawContext;
+      // 2. 止まっていたら、その場で再開する（失敗しても次のタップでまたここに来る）
+      if (raw.state !== 'running') { try { raw.resume().catch(() => {}); } catch (e) {} }
+      // 3. 最初の1回：無音を一瞬鳴らして、音が出る状態にする
+      if (!unlocked) {
+        unlocked = true;
+        try {
+          const s = raw.createBufferSource();
+          s.buffer = raw.createBuffer(1, 1, raw.sampleRate);
+          s.connect(raw.destination); s.start(0);
+        } catch (e) {}
+      }
+      // 4. 古いiPhone（audioSessionがない）だけ：無音の<audio>を流して、マナーモードでも鳴るようにする
+      if (IOS && !navigator.audioSession) {
+        if (!silentEl) {
+          silentEl = document.createElement('audio');
+          silentEl.src = silentWav(); silentEl.loop = true;
+          silentEl.setAttribute('playsinline', ''); silentEl.setAttribute('x-webkit-airplay', 'deny');
+        }
+        if (silentEl.paused) silentEl.play().catch(() => {});
+      }
+      // 5. 楽器を用意して曲を流し始める（音声が止まっていても準備はできる。動き出したら鳴る）
+      if (!ready) {
+        try { build(); ready = true; loadSong(); api.applyVol(3); } catch (e) { soundWarn(true); }
+      }
+      watch(raw);
     },
     // 日付が変わったとき
     setSong() { if (ready) loadSong(); },
@@ -1042,7 +1114,7 @@ function showTime() {
   const txt = fmt(sec);
   if (txt !== lastShown) {
     $('#time').textContent = txt; lastShown = txt;
-    document.title = phase === 'idle' ? '雨の街' : `${txt} ${phase === 'focus' ? '集中' : '休憩'}`;
+    document.title = phase === 'idle' ? '不協和音タイマー' :`${txt} ${phase === 'focus' ? '集中' : '休憩'}`;
   }
 }
 function tick() { catchUp(); showTime(); }
@@ -1099,7 +1171,7 @@ $('#tgTest').onclick =() => { state.settings.test = !state.settings.test; save()
 $('#tgStrict').onclick = () => { state.settings.strict = !state.settings.strict; save(); syncSettings(); };
 $('#tgMusic').onclick = () => {
   state.settings.music = !state.settings.music; save(); syncSettings();
-  if (state.settings.music) audio.ensure();
+  if (state.settings.music) audio.ensure(); else soundWarn(false);
   audio.applyVol(state.settings.music ? 3 : 0.8);
 };
 $('#inVol').oninput = e => {
@@ -1152,16 +1224,45 @@ async function buildRecord() {
   x.globalAlpha = 1;
   recCanvas = c;
   $('#recImg').src = c.toDataURL('image/png');
+  // 共有メニューに渡す画像ファイルを先に作っておく
+  // （iPhoneは、ボタンを押した処理の中ですぐ共有を呼ばないと失敗するため）
+  recFile = null;
+  c.toBlob(b => { if (b && recCanvas === c) recFile = new File([b], recName(), { type: 'image/png' }); }, 'image/png');
+}
+
+/* 投稿：スマホで画像ファイルを共有できるなら共有メニュー（Web Share API）、
+   できなければ（PCなど）画像を保存してXの投稿画面を開く */
+let recFile = null;
+const recName = () => `amemachi-${todayStr().replace(/-/g, '')}.png`;
+const SHARE_FILES = (() => {
+  try {
+    return matchMedia('(pointer:coarse)').matches && typeof navigator.share === 'function' && !!navigator.canShare &&
+      navigator.canShare({ files: [new File([new Uint8Array(1)], 'a.png', { type: 'image/png' })] });
+  } catch (e) { return false; }
+})();
+$('#postX').textContent = SHARE_FILES ? '共有する' : '画像を保存してXを開く';
+const shareText = () => {
+  const st = stats();
+  return `今日の集中 ${fmtDur(st.today)}（${st.done}回）\n雨の夜の街に、灯りが少し増えた。\n#ポモドーロ`;
+};
+function saveAndOpenX(text) {
+  const a = document.createElement('a');
+  a.href = recCanvas.toDataURL('image/png');
+  a.download = recName();
+  a.click();
+  window.open('https://x.com/intent/tweet?text=' + encodeURIComponent(text), '_blank', 'noopener');
 }
 $('#postX').onclick = () => {
   if (!recCanvas) return;
-  const a = document.createElement('a');
-  a.href = recCanvas.toDataURL('image/png');
-  a.download = `amemachi-${todayStr().replace(/-/g, '')}.png`;
-  a.click();
-  const st = stats();
-  const text = `今日の集中 ${fmtDur(st.today)}（${st.done}回）\n雨の夜の街に、灯りが少し増えた。\n#ポモドーロ`;
-  window.open('https://x.com/intent/tweet?text=' + encodeURIComponent(text), '_blank', 'noopener');
+  const text = shareText();
+  if (SHARE_FILES && recFile) {
+    navigator.share({ files: [recFile], text }).catch(err => {
+      if (err && err.name === 'AbortError') return; // 共有メニューを閉じただけ
+      saveAndOpenX(text);
+    });
+    return;
+  }
+  saveAndOpenX(text);
 };
 
 syncSettings();
