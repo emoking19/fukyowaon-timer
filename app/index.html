@@ -613,6 +613,45 @@ const audio = (() => {
     disGain.gain.rampTo(state.song.dis ? 1 : 0, 0.5);
   }
 
+  /* ---- 鳴らす／止める ----
+     status：'stopped'（止まっている）/ 'playing'（鳴っている）/ 'stopping'（止めている途中）
+     止めるときは、全体の音量を3秒で0にしてから、Transport（スケジューラー）を止め、
+     予約済みの音をすべて消し、最後に AudioContext 自体を一時停止する（雨などの鳴りっぱなしの音も確実に消える） */
+  let status = 'stopped', holdT = 0, haltT = 0;
+  function fadeOut() {
+    const g = master.gain, now = Tone.now();
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(g.value, now);
+    g.linearRampToValueAtTime(0, now + 3);
+    haltT = setTimeout(halt, 3100);
+  }
+  function halt() {
+    status = 'stopped';
+    const t = tr();
+    t.stop(); t.cancel(0);                                  // スケジューラーを止めて、予約済みの音を全部消す
+    dyn.flat().concat(disDyn).forEach(p => p.dispose());   // フレーズも捨てる（次に開始するとき作り直す）
+    dyn = [[], [], [], [], [], []]; disDyn = [];
+    gains.forEach(g => { g.gain.cancelScheduledValues(0); g.gain.value = 0; });
+    for (let i = 0; i < 6; i++) setActive(i, false);
+    disGain.gain.cancelScheduledValues(0); disGain.gain.value = 0;
+    master.gain.cancelScheduledValues(0); master.gain.value = 0;
+    if (silentEl) silentEl.pause();
+    clearTimeout(warnTimer); soundWarn(false);
+    try { Tone.getContext().rawContext.suspend(); } catch (e) {}
+  }
+  // 鳴らす：止めている途中なら取り消してそのまま続ける。止まっていれば曲を頭から鳴らす
+  function play() {
+    clearTimeout(holdT); clearTimeout(haltT);
+    if (status === 'stopping') {
+      const g = master.gain, now = Tone.now();
+      g.cancelScheduledValues(now); g.setValueAtTime(g.value, now);
+      status = 'playing';
+      api.applyVol(1);
+      return;
+    }
+    if (status === 'stopped') { status = 'playing'; loadSong(); api.applyVol(3); }
+  }
+
   // 曲を（作り直して）頭から鳴らす
   function loadSong() {
     const t = tr();
@@ -643,9 +682,44 @@ const audio = (() => {
   }
 
   const api = {
-    // ボタンやタップの処理の中から直接呼ぶ（await を挟まない）
-    ensure() {
-      if (!window.Tone) { soundWarn(true); return; } // Tone.js が読み込めなかった
+    // 「開始」ボタンの処理の中から直接呼ぶ（await を挟まない）：音を出せる状態にして、曲を鳴らす
+    start() {
+      if (!api.unlock()) return;
+      play();
+    },
+    // 集中・休憩中のタップ：iPhoneなどで止まった音声を再開するだけ（曲を新しく鳴らし始めはしない）
+    resume() {
+      if (!ready || status === 'stopped') return;
+      api.unlock();
+    },
+    get status() { return status; },
+    // テスト用（?test=1 のときだけ window.__audio から見える）：今の音の状態
+    debug() {
+      if (!ready) return { status, ready };
+      return { status, ready, ctx: Tone.getContext().rawContext.state, transport: tr().state,
+        master: +master.gain.value.toFixed(3), dis: +disGain.gain.value.toFixed(3),
+        layers: gains.map(g => +g.gain.value.toFixed(2)), parts: dyn.flat().length + disDyn.length };
+    },
+    // 止める。withDis = true（「やめる」）なら、不協和音を混ぜて5秒鳴らしてからフェードアウト
+    stop(withDis) {
+      if (!ready || status === 'stopped') return;
+      clearTimeout(holdT); clearTimeout(haltT);
+      status = 'stopping';
+      if (withDis) {
+        const now = Tone.now();
+        disDyn.forEach(s => s.mute = false);
+        disGain.gain.cancelScheduledValues(now); disGain.gain.rampTo(1, 0.3);
+        // 小節の頭を待たずに、今の小節のズレた和音をすぐ鳴らす
+        const bar = (parseInt(String(tr().position).split(':')[0], 10) || 0) % 4;
+        try { I.dis.triggerAttackRelease(song.bars[bar].dis.map(hz), 4.6, now + 0.05, 0.6); } catch (e) {}
+        holdT = setTimeout(fadeOut, 5000);
+      } else {
+        fadeOut();
+      }
+    },
+    // 音を出せる状態にする（音声の仕組みを作って resume）。曲の準備もここでする。成功したら true
+    unlock() {
+      if (!window.Tone) { soundWarn(true); return false; } // Tone.js が読み込めなかった
       // iPhone（iOS 17以降）：マナーモードでも鳴るように「再生用」の音声として扱う
       try { if (navigator.audioSession && navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback'; } catch (e) {}
       // 1. 音声の仕組みを作る（最初の1回だけ。タップの処理の中で作る）
@@ -674,14 +748,15 @@ const audio = (() => {
         }
         if (silentEl.paused) silentEl.play().catch(() => {});
       }
-      // 5. 楽器を用意して曲を流し始める（音声が止まっていても準備はできる。動き出したら鳴る）
+      // 5. 楽器を用意する（最初の1回だけ。鳴らし始めるのは play()）
       if (!ready) {
-        try { build(); ready = true; loadSong(); api.applyVol(3); } catch (e) { soundWarn(true); }
+        try { build(); ready = true; } catch (e) { soundWarn(true); return false; }
       }
       watch(raw);
+      return true;
     },
-    // 日付が変わったとき
-    setSong() { if (ready) loadSong(); },
+    // 日付が変わったとき（鳴っている間だけ作り直す。止まっていれば次に開始したとき新しい曲になる）
+    setSong() { if (ready && status === 'playing') loadSong(); },
     applyVol(ramp = 0.3) {
       if (!ready) return;
       master.gain.rampTo(state.settings.music ? state.settings.vol : 0, ramp);
@@ -716,6 +791,7 @@ const audio = (() => {
       }, '+0.05');
     }
   };
+  if (TEST_URL) window.__audio = api;
   return api;
 })();
 
@@ -962,7 +1038,7 @@ function quitFocus() {
   save();
   phase = 'idle';
   round = 0; // ループもここで止まる
-  audio.setDis(true);
+  audio.stop(true); // 不協和音を混ぜて5秒 → 3秒でフェードアウト → 完全に止める
   showTaunt(TAUNTS[Math.floor(Math.random() * TAUNTS.length)]);
   saveRun(); render();
 }
@@ -999,9 +1075,11 @@ function endBreak(how) {
   stopLoop(how === 'live');
 }
 // 休憩中に「ここで終える」：集中は終えているので不協和音は入れない
+// 全部のループが終わったときもここに来る。音は3秒でフェードアウトして止める
 function stopLoop(chime) {
   phase = 'idle'; round = 0;
   if (chime) audio.chime(false);
+  audio.stop(false);
   saveRun(); render();
 }
 function showDone(text) {
@@ -1124,7 +1202,9 @@ setInterval(() => { tick(); if (phase === 'idle') checkDate(); }, 250);
 $('#controls').addEventListener('click', e => {
   const act = e.target.closest('button')?.dataset.act;
   if (!act) return;
-  audio.ensure(); // 音はボタンを押したときに鳴らし始める（iPhoneはこれが必要）
+  // 曲を鳴らし始めるのは「開始」だけ（iPhoneは、押した処理の中で直接呼ぶ必要がある）。
+  // フェードアウト中に押したときは、フェードアウトを取り消してそのまま続ける
+  if (act === 'go') audio.start(); else audio.resume();
   if (act === 'go') startFocus(false);
   else if (act === 'quit') quitFocus();
   else if (act === 'skip') endBreak('manual');
@@ -1135,8 +1215,13 @@ $('#doneX').onclick = () => {
   if (SHARE_FILES && recFile) { shareRecord(); return; }
   if (!$('#recPanel').classList.contains('open')) openPanel('rec');
 };
-// どこかをタップ／クリックしたときにも音を起動・再開（iPhoneは touchend / click が必要）
-['click', 'touchend'].forEach(ev => document.addEventListener(ev, () => { if (state.settings.music) audio.ensure(); }, { passive: true }));
+// 集中・休憩中にどこかをタップしたとき：iPhoneなどで止まった音を再開する（iPhoneは touchend / click が必要）。
+// ページを開き直したあとで、まだ鳴っていなければ鳴らし始める。待機中のタップでは何もしない
+const onAnyTap = () => {
+  if (phase === 'idle' || !state.settings.music) return;
+  if (audio.status === 'stopped') audio.start(); else audio.resume();
+};
+['click', 'touchend'].forEach(ev => document.addEventListener(ev, onAnyTap, { passive: true }));
 
 /* 初めてスマホで開いたときの案内（1回だけ） */
 const NOTICE = 'amemachi-notice';
@@ -1176,7 +1261,8 @@ $('#tgTest').onclick =() => { state.settings.test = !state.settings.test; save()
 $('#tgStrict').onclick = () => { state.settings.strict = !state.settings.strict; save(); syncSettings(); };
 $('#tgMusic').onclick = () => {
   state.settings.music = !state.settings.music; save(); syncSettings();
-  if (state.settings.music) audio.ensure(); else soundWarn(false);
+  if (!state.settings.music) soundWarn(false);
+  else if (phase !== 'idle') audio.status === 'stopped' ? audio.start() : audio.resume();
   audio.applyVol(state.settings.music ? 3 : 0.8);
 };
 $('#inVol').oninput = e => {
