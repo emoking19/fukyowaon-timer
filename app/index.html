@@ -229,7 +229,7 @@ button{touch-action:manipulation}
   <h2>今日の記録</h2>
   <img id="recImg" alt="今日の記録画像">
   <button class="btn-main" id="postX">画像を保存してXを開く</button>
-  <p class="small">Xの投稿画面に画像は自動で添付できないため、保存された画像を投稿画面で添付してください。投稿はご自身の操作で行われます。</p>
+  <p class="small" id="postNote">Xの投稿画面に画像は自動で添付できないため、保存された画像を投稿画面で添付してください。投稿はご自身の操作で行われます。</p>
 </div>
 
 <dl class="stats" id="stats"></dl>
@@ -1007,6 +1007,7 @@ function stopLoop(chime) {
 function showDone(text) {
   $('#doneText').textContent = text;
   $('#done').classList.toggle('show', !!text);
+  if (text && SHARE_FILES) buildRecord(); // 「共有する」をすぐ押せるように、記録画像を先に作っておく
 }
 
 function showTaunt(text) {
@@ -1129,7 +1130,11 @@ $('#controls').addEventListener('click', e => {
   else if (act === 'skip') endBreak('manual');
   else if (act === 'stop') stopLoop(false);
 });
-$('#doneX').onclick = () => { if (!$('#recPanel').classList.contains('open')) openPanel('rec'); };
+// 完成画面のボタン：スマホで画像の準備ができていれば、そのまま共有メニューを開く。それ以外は記録画面を開く
+$('#doneX').onclick = () => {
+  if (SHARE_FILES && recFile) { shareRecord(); return; }
+  if (!$('#recPanel').classList.contains('open')) openPanel('rec');
+};
 // どこかをタップ／クリックしたときにも音を起動・再開（iPhoneは touchend / click が必要）
 ['click', 'touchend'].forEach(ev => document.addEventListener(ev, () => { if (state.settings.music) audio.ensure(); }, { passive: true }));
 
@@ -1213,7 +1218,7 @@ async function buildRecord() {
   x.globalAlpha = 1; x.fillStyle = COL.orange;
   x.fillText(`今日の曲 ${song.keyName} / ${song.bpm}　${state.song.layers}/6`, 64, 292);
   x.fillStyle = `rgb(${COL.gray})`; x.globalAlpha = 0.35; x.font = `300 15px ${ff}`;
-  x.textAlign = 'right'; x.fillText('雨の街', RW - 40, RH - 44);
+  x.textAlign = 'right'; x.fillText('不協和音タイマー', RW - 40, RH - 44);
   // 画像にもうっすらグレイン
   const gr = mulberry32(7);
   for (let i = 0; i < 9000; i++) {
@@ -1233,7 +1238,7 @@ async function buildRecord() {
 /* 投稿：スマホで画像ファイルを共有できるなら共有メニュー（Web Share API）、
    できなければ（PCなど）画像を保存してXの投稿画面を開く */
 let recFile = null;
-const recName = () => `amemachi-${todayStr().replace(/-/g, '')}.png`;
+const recName = () => `fukyowaon-${todayStr().replace(/-/g, '')}.png`;
 const SHARE_FILES = (() => {
   try {
     return matchMedia('(pointer:coarse)').matches && typeof navigator.share === 'function' && !!navigator.canShare &&
@@ -1241,18 +1246,16 @@ const SHARE_FILES = (() => {
   } catch (e) { return false; }
 })();
 $('#postX').textContent = SHARE_FILES ? '共有する' : '画像を保存してXを開く';
-const shareText = () => {
-  const st = stats();
-  return `今日の集中 ${fmtDur(st.today)}（${st.done}回）\n雨の夜の街に、灯りが少し増えた。\n#ポモドーロ`;
-};
-function saveAndOpenX(text) {
-  const a = document.createElement('a');
-  a.href = recCanvas.toDataURL('image/png');
-  a.download = recName();
-  a.click();
-  window.open('https://x.com/intent/tweet?text=' + encodeURIComponent(text), '_blank', 'noopener');
+if (SHARE_FILES) {
+  $('#doneX').textContent = '共有する'; // 完成画面のボタンもスマホでは「共有する」
+  $('#postNote').textContent = '共有メニューからXを選ぶと、画像付きで投稿できます。投稿はご自身の操作で行われます。';
 }
-$('#postX').onclick = () => {
+const APP_URL = 'https://emoking19.github.io/fukyowaon-timer/app/';
+const shareText = () => {
+  const min = Math.floor(stats().today / 60); // 今日集中した合計（分）
+  return `今日は${min}分集中して、曲が${state.song.layers}パートまで育った。 #不協和音タイマー #勉強垢さんと繋がりたい\n${APP_URL}`;
+};
+function shareRecord() {
   if (!recCanvas) return;
   const text = shareText();
   if (SHARE_FILES && recFile) {
@@ -1263,7 +1266,15 @@ $('#postX').onclick = () => {
     return;
   }
   saveAndOpenX(text);
-};
+}
+function saveAndOpenX(text) {
+  const a = document.createElement('a');
+  a.href = recCanvas.toDataURL('image/png');
+  a.download = recName();
+  a.click();
+  window.open('https://x.com/intent/tweet?text=' + encodeURIComponent(text), '_blank', 'noopener');
+}
+$('#postX').onclick = shareRecord;
 
 syncSettings();
 render();
