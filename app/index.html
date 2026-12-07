@@ -115,6 +115,7 @@ input[type=range]::-moz-range-thumb{width:8px;height:14px;background:var(--gray)
 .panel .btn-main{width:100%;padding:8px 0 9px;font-size:12px;letter-spacing:.25em}
 
 button{touch-action:manipulation}
+[hidden]{display:none!important}
 .row{flex-wrap:wrap}
 
 /* 設定の「そのほか」は折りたたむ */
@@ -200,10 +201,10 @@ button{touch-action:manipulation}
   <div class="row"><label for="inRounds">くり返す回数</label><span><input type="number" id="inRounds" min="1" max="8"><span class="unit">回</span></span></div>
   <div class="row"><label>長い休憩<span class="sub-label">4回ごとの休憩を15分にする</span></label><button class="toggle" id="tgLong"></button></div>
   <details class="more"><summary>そのほか</summary>
-  <div class="row"><label>1分モード（テスト用）</label><button class="toggle" id="tgTest"></button></div>
+  <div class="row" id="rowTest" hidden><label>1分モード（テスト用）</label><button class="toggle" id="tgTest"></button></div>
   <div class="row"><label>厳しいモード<span class="sub-label">別タブに移動したら、やめた扱いにする</span></label><button class="toggle" id="tgStrict"></button></div>
   </details>
-  <p class="small">時間の変更は次の集中から、くり返す回数の変更は次に開始したときから反映されます。1分モードは集中・休憩・長い休憩とも1分です。</p>
+  <p class="small">時間の変更は次の集中から、くり返す回数の変更は次に開始したときから反映されます。<span id="noteTest" hidden>1分モードは集中・休憩・長い休憩とも1分です。</span></p>
 </div>
 
 <div class="panel" id="recPanel">
@@ -239,6 +240,7 @@ const WIN_COLORS = ['#bf7a3f', '#bf7a3f', '#c8914b', '#b4633b', '#c58548', '#a95
 
 /* ============ 定数 ============ */
 const STORE = 'amemachi-v1';
+const TEST_URL = new URLSearchParams(location.search).get('test') === '1'; // 自分のテスト用
 const LAYERS = ['雨', '焚き火と虫', 'ドラム', 'ベース', 'エレピ', 'メロディ'];
 const TAUNTS = [
   '雨の音だけ、律儀に続いてる。',
@@ -606,7 +608,7 @@ const audio = (() => {
         api.applyVol(3); // 再生開始は3秒かけてフェードイン
       }).catch(() => { started = false; });
     },
-    // 日付が変わった／テストで別の日にしたとき
+    // 日付が変わったとき
     setSong() { if (ready) loadSong(); },
     applyVol(ramp = 0.3) {
       if (!ready) return;
@@ -834,9 +836,12 @@ let phase = 'idle'; // idle | focus | break
 let startedAt = 0, endAt = 0, tauntTimer = 0, pendingTaunt = '';
 // 自動ループ：round = 今何回目か（0 = ループしていない）、total = 今回のループの回数
 let round = 0, total = 0, longNow = false;
-const focusSec = () => state.settings.test ? 60 : Math.round(state.settings.focus * 60);
-const breakSec = () => state.settings.test ? 60 : Math.round(state.settings.brk * 60);
-const longSec = () => state.settings.test ? 60 : 15 * 60;
+// 1分モードは URL に ?test=1 をつけたときだけ使える（公開版では隠す）。
+// 前にオンで保存されていても、?test=1 がなければ普通の時間で動く
+const testOn = () => TEST_URL && state.settings.test;
+const focusSec = () => testOn() ? 60 : Math.round(state.settings.focus * 60);
+const breakSec = () => testOn() ? 60 : Math.round(state.settings.brk * 60);
+const longSec = () => testOn() ? 60 : 15 * 60;
 const fmt = sec => `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
 const fmtDur = sec => { const m = Math.floor(sec / 60), h = Math.floor(m / 60); return h ? `${h}時間${m % 60}分` : `${m}分`; };
 
@@ -1089,7 +1094,8 @@ $('#tgLong').onclick = () => { state.settings.longBreak = !state.settings.longBr
 const clampNum = (v, lo, hi, d) => { v = Math.round(Number(v)); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; };
 $('#inFocus').onchange = e => { state.settings.focus = clampNum(e.target.value, 1, 120, 25); save(); syncSettings(); render(); };
 $('#inBreak').onchange = e => { state.settings.brk = clampNum(e.target.value, 1, 60, 5); save(); syncSettings(); };
-$('#tgTest').onclick = () => { state.settings.test = !state.settings.test; save(); syncSettings(); render(); };
+if (TEST_URL) { $('#rowTest').hidden = false; $('#noteTest').hidden = false; }
+$('#tgTest').onclick =() => { state.settings.test = !state.settings.test; save(); syncSettings(); render(); };
 $('#tgStrict').onclick = () => { state.settings.strict = !state.settings.strict; save(); syncSettings(); };
 $('#tgMusic').onclick = () => {
   state.settings.music = !state.settings.music; save(); syncSettings();
