@@ -143,6 +143,15 @@ button{touch-action:manipulation}
 .more[open] summary::after{content:'－'}
 .more summary:hover{opacity:.85}
 
+/* 共有ボタンを押したときの案内（共有メニューは下から出るので、上に出す） */
+.toast{position:fixed;left:16px;right:16px;top:calc(12px + env(safe-area-inset-top));z-index:60;
+  background:var(--navy);border-left:3px solid var(--orange);padding:12px 16px;
+  font-size:13px;line-height:1.8;letter-spacing:.04em;box-shadow:0 4px 18px rgba(0,0,0,.45)}
+/* テスト用：画面の下に音の状態とエラー */
+.debugbar{position:fixed;left:0;right:0;bottom:0;z-index:70;padding:6px 10px calc(6px + env(safe-area-inset-bottom));
+  background:rgba(0,0,0,.78);color:#9fe39f;font:11px/1.5 ui-monospace,Menlo,Consolas,monospace;
+  letter-spacing:0;word-break:break-all;pointer-events:none}
+
 /* 初めてスマホで開いたときの案内 */
 .notice{position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:30;
   background:var(--navy);border-left:3px solid var(--orange);padding:14px 16px 8px;
@@ -233,6 +242,11 @@ button{touch-action:manipulation}
 </div>
 
 <dl class="stats" id="stats"></dl>
+
+<!-- 共有ボタンを押したときの案内（文章をコピーしました…） -->
+<div class="toast" id="toast" role="status" hidden></div>
+<!-- テスト用（?test=1 のときだけ表示）：音の状態と最後のエラー -->
+<div class="debugbar" id="debugBar" hidden></div>
 
 <div class="notice" id="notice">
   <p>使っているあいだは画面をつけたままにしてください。iPhoneはマナーモードだと音が鳴らないことがあります。</p>
@@ -438,6 +452,15 @@ function silentWav() {
   let s = ''; for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
   return 'data:audio/wav;base64,' + btoa(s);
 }
+// 最後に起きたエラー（?test=1 のとき画面の下に表示する）
+let lastErr = '';
+function noteErr(where, e) {
+  const d = new Date(), hhmmss = [d.getHours(), d.getMinutes(), d.getSeconds()].map(n => String(n).padStart(2, '0')).join(':');
+  lastErr = `${hhmmss} ${where}: ${e && (e.name && e.message ? e.name + ' ' + e.message : e.message || e) || '不明'}`;
+}
+addEventListener('error', e => noteErr('ページ', e.error || e.message));
+addEventListener('unhandledrejection', e => noteErr('ページ(Promise)', e.reason));
+
 // 「音が出ないときは…」の表示
 let warnTimer = 0;
 function soundWarn(on) { const el = document.getElementById('soundWarn'); if (el) el.hidden = !on; }
@@ -637,7 +660,7 @@ const audio = (() => {
     master.gain.cancelScheduledValues(0); master.gain.value = 0;
     if (silentEl) silentEl.pause();
     clearTimeout(warnTimer); soundWarn(false);
-    try { Tone.getContext().rawContext.suspend(); } catch (e) {}
+    try { Tone.getContext().rawContext.suspend().catch(e => noteErr('suspend', e)); } catch (e) { noteErr('suspend', e); }
   }
   // 鳴らす：止めている途中なら取り消してそのまま続ける。止まっていれば曲を頭から鳴らす
   function play() {
@@ -711,7 +734,7 @@ const audio = (() => {
         disGain.gain.cancelScheduledValues(now); disGain.gain.rampTo(1, 0.3);
         // 小節の頭を待たずに、今の小節のズレた和音をすぐ鳴らす
         const bar = (parseInt(String(tr().position).split(':')[0], 10) || 0) % 4;
-        try { I.dis.triggerAttackRelease(song.bars[bar].dis.map(hz), 4.6, now + 0.05, 0.6); } catch (e) {}
+        try { I.dis.triggerAttackRelease(song.bars[bar].dis.map(hz), 4.6, now + 0.05, 0.6); } catch (e) { noteErr('不協和音', e); }
         holdT = setTimeout(fadeOut, 5000);
       } else {
         fadeOut();
@@ -719,17 +742,17 @@ const audio = (() => {
     },
     // 音を出せる状態にする（音声の仕組みを作って resume）。曲の準備もここでする。成功したら true
     unlock() {
-      if (!window.Tone) { soundWarn(true); return false; } // Tone.js が読み込めなかった
+      if (!window.Tone) { noteErr('Tone.js', '読み込めなかった'); soundWarn(true); return false; }
       // iPhone（iOS 17以降）：マナーモードでも鳴るように「再生用」の音声として扱う
-      try { if (navigator.audioSession && navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback'; } catch (e) {}
+      try { if (navigator.audioSession && navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback'; } catch (e) { noteErr('audioSession', e); }
       // 1. 音声の仕組みを作る（最初の1回だけ。タップの処理の中で作る）
       if (!ctxMade) {
         ctxMade = true;
-        try { Tone.setContext(new Tone.Context({ latencyHint:'playback', lookAhead:0.25 })); } catch (e) {}
+        try { Tone.setContext(new Tone.Context({ latencyHint:'playback', lookAhead:0.25 })); } catch (e) { noteErr('AudioContext作成', e); }
       }
       const raw = Tone.getContext().rawContext;
       // 2. 止まっていたら、その場で再開する（失敗しても次のタップでまたここに来る）
-      if (raw.state !== 'running') { try { raw.resume().catch(() => {}); } catch (e) {} }
+      if (raw.state !== 'running') { try { raw.resume().catch(e => noteErr('resume', e)); } catch (e) { noteErr('resume', e); } }
       // 3. 最初の1回：無音を一瞬鳴らして、音が出る状態にする
       if (!unlocked) {
         unlocked = true;
@@ -737,7 +760,7 @@ const audio = (() => {
           const s = raw.createBufferSource();
           s.buffer = raw.createBuffer(1, 1, raw.sampleRate);
           s.connect(raw.destination); s.start(0);
-        } catch (e) {}
+        } catch (e) { noteErr('無音バッファ', e); }
       }
       // 4. 古いiPhone（audioSessionがない）だけ：無音の<audio>を流して、マナーモードでも鳴るようにする
       if (IOS && !navigator.audioSession) {
@@ -746,11 +769,11 @@ const audio = (() => {
           silentEl.src = silentWav(); silentEl.loop = true;
           silentEl.setAttribute('playsinline', ''); silentEl.setAttribute('x-webkit-airplay', 'deny');
         }
-        if (silentEl.paused) silentEl.play().catch(() => {});
+        if (silentEl.paused) silentEl.play().catch(e => noteErr('無音audio', e));
       }
       // 5. 楽器を用意する（最初の1回だけ。鳴らし始めるのは play()）
       if (!ready) {
-        try { build(); ready = true; } catch (e) { soundWarn(true); return false; }
+        try { build(); ready = true; } catch (e) { noteErr('音の準備', e); soundWarn(true); return false; }
       }
       watch(raw);
       return true;
@@ -1197,7 +1220,17 @@ function showTime() {
   }
 }
 function tick() { catchUp(); showTime(); }
-setInterval(() => { tick(); if (phase === 'idle') checkDate(); }, 250);
+setInterval(() => { tick(); if (phase === 'idle') checkDate(); updateDebug(); }, 250);
+
+/* テスト用（?test=1 のときだけ）：画面の下に音の状態と最後のエラーを出す */
+const STATUS_JA = { playing: '鳴っている', stopping: '止めている途中', stopped: '止まっている' };
+function updateDebug() {
+  if (!TEST_URL) return;
+  const d = audio.debug();
+  const ctx = !window.Tone ? 'Tone.js なし' : d.ready ? d.ctx : '未作成';
+  $('#debugBar').textContent = `AudioContext: ${ctx}　|　音: ${STATUS_JA[d.status] || d.status}　|　最後のエラー: ${lastErr || 'なし'}`;
+}
+if (TEST_URL) { $('#debugBar').hidden = false; updateDebug(); }
 
 $('#controls').addEventListener('click', e => {
   const act = e.target.closest('button')?.dataset.act;
@@ -1334,7 +1367,37 @@ const SHARE_FILES = (() => {
 $('#postX').textContent = SHARE_FILES ? '共有する' : '画像を保存してXを開く';
 if (SHARE_FILES) {
   $('#doneX').textContent = '共有する'; // 完成画面のボタンもスマホでは「共有する」
-  $('#postNote').textContent = '共有メニューからXを選ぶと、画像付きで投稿できます。投稿はご自身の操作で行われます。';
+  $('#postNote').textContent = '共有メニューからXを選ぶと、画像付きで投稿できます。文章は自動でコピーされるので、入っていなければ投稿画面で長押しして貼り付けてください。投稿はご自身の操作で行われます。';
+}
+
+/* 文章をクリップボードにコピーする。成功したら true
+   新しい方法（navigator.clipboard）が使えなければ、昔からある方法（execCommand）で試す */
+function legacyCopy(text) {
+  const ta = document.createElement('textarea');
+  ta.value = text; ta.setAttribute('readonly', '');
+  ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;font-size:16px'; // 16px未満だとiPhoneで画面が拡大される
+  document.body.appendChild(ta);
+  ta.select(); ta.setSelectionRange(0, text.length);
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (e) { noteErr('コピー(execCommand)', e); }
+  ta.remove();
+  if (!ok) noteErr('コピー', 'できなかった');
+  return ok;
+}
+function copyText(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      return navigator.clipboard.writeText(text).then(() => true, e => { noteErr('コピー(clipboard)', e); return legacyCopy(text); });
+    }
+  } catch (e) { noteErr('コピー(clipboard)', e); }
+  return Promise.resolve(legacyCopy(text));
+}
+let toastTimer = 0;
+function showToast(msg, sec = 10) {
+  const el = $('#toast');
+  el.textContent = msg; el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, sec * 1000);
 }
 const APP_URL = 'https://emoking19.github.io/fukyowaon-timer/app/';
 const shareText = () => {
@@ -1345,8 +1408,13 @@ function shareRecord() {
   if (!recCanvas) return;
   const text = shareText();
   if (SHARE_FILES && recFile) {
+    // 1. 先に文章のコピーを始める（Xアプリが共有の文章を受け取らないことがあるため）。
+    //    コピーの完了は待たない：待つとiPhoneで「ボタンを押した直後」と認められず、共有が失敗することがある
+    copyText(text).then(ok => { if (ok) showToast('文章をコピーしました。Xの投稿画面で長押しして貼り付けてください'); });
+    // 2. 続けてすぐ共有メニューを開く
     navigator.share({ files: [recFile], text }).catch(err => {
       if (err && err.name === 'AbortError') return; // 共有メニューを閉じただけ
+      noteErr('共有', err);
       saveAndOpenX(text);
     });
     return;
